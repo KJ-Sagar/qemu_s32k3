@@ -1,0 +1,20 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef HW_MISC_S32K389_FLASH_H
+#define HW_MISC_S32K389_FLASH_H
+
+#include "hw/core/sysbus.h"
+#include "qom/object.h"
+
+#define TYPE_S32K389_FLASH "s32k389-flash"
+OBJECT_DECLARE_SIMPLE_TYPE(S32K389FlashState, S32K389_FLASH)
+
+#define S32K389_PFC0_BASE 0x40268000
+#define S32K389_PFC0_ALT_BASE 0x4026c000
+#define S32K389_PFC1_BASE 0x40068000
+#define S32K389_PFC1_ALT_BASE 0x4006c000
+#define S32K389_ERM0_BASE 0x4025c000
+
+#define S32K389_ERM_SINGLE_IRQ 36
+#define S32K389_ERM_MULTI_IRQ 37
+
+#endif

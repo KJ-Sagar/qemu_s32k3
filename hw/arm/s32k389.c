@@ -24,6 +24,7 @@
 #include "hw/arm/boot.h"
 #include "hw/arm/machines-qom.h"
 #include "hw/core/qdev-properties.h"
+#include "monitor/qdev.h"
 #include "hw/core/qdev-clock.h"
 #include "hw/core/clock.h"
 #include "hw/misc/unimp.h"
@@ -438,6 +439,8 @@ static void s32k389_init_lpspi(S32K389State *s, ARMv7MState *armv7m) {
         DeviceState *dev = qdev_new(TYPE_S32K3_LPSPI);
         s->lpspi[i] = dev;
 
+        qdev_set_id(dev, g_strdup_printf("lpspi%u", i), &error_fatal);
+
         /* The instance ID is set here so the model can distinguish one
          * controller from the next when the guest accesses the peripheral. */
         qdev_prop_set_uint32(dev, "lpspi-id", i);
@@ -449,6 +452,49 @@ static void s32k389_init_lpspi(S32K389State *s, ARMv7MState *armv7m) {
     }
 
     qemu_log_mask(CPU_LOG_INT, "LPSPI instances initialized\n");
+}
+
+static void s32k389_init_siul2(S32K389State *s, ARMv7MState *armv7m)
+{
+    DeviceState *dev = qdev_new(TYPE_S32K3_SIUL2);
+    unsigned i;
+
+    qdev_set_id(dev, g_strdup("siul2"), &error_fatal);
+    s->siul2 = dev;
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal)) {
+        return;
+    }
+    sysbus_mmio_map_overlap(SYS_BUS_DEVICE(dev), 0, S32K3_SIUL2_BASE, 1);
+    for (i = 0; i < S32K3_SIUL2_NUM_IRQS; i++) {
+        sysbus_connect_irq(SYS_BUS_DEVICE(dev), i,
+                           qdev_get_gpio_in(DEVICE(armv7m),
+                                            S32K3_SIUL2_IRQ0 + i));
+    }
+}
+
+static void s32k389_init_flash_ctrl(S32K389State *s, ARMv7MState *armv7m)
+{
+    DeviceState *dev = qdev_new(TYPE_S32K389_FLASH);
+
+    qdev_set_id(dev, g_strdup("flash"), &error_fatal);
+    s->flash_ctrl = dev;
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal)) {
+        return;
+    }
+
+    sysbus_mmio_map_overlap(SYS_BUS_DEVICE(dev), 0, S32K389_PFC0_BASE, 1);
+    sysbus_mmio_map_overlap(SYS_BUS_DEVICE(dev), 1, S32K389_PFC1_BASE, 1);
+    sysbus_mmio_map_overlap(SYS_BUS_DEVICE(dev), 2,
+                            S32K389_PFC0_ALT_BASE, 1);
+    sysbus_mmio_map_overlap(SYS_BUS_DEVICE(dev), 3,
+                            S32K389_PFC1_ALT_BASE, 1);
+    sysbus_mmio_map_overlap(SYS_BUS_DEVICE(dev), 4, S32K389_ERM0_BASE, 1);
+    sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0,
+                       qdev_get_gpio_in(DEVICE(armv7m),
+                                        S32K389_ERM_SINGLE_IRQ));
+    sysbus_connect_irq(SYS_BUS_DEVICE(dev), 1,
+                       qdev_get_gpio_in(DEVICE(armv7m),
+                                        S32K389_ERM_MULTI_IRQ));
 }
 
 static void s32k389_init_lpi2c(S32K389State *s, ARMv7MState *armv7m) {
@@ -845,6 +891,7 @@ static void s32k389_init(MachineState* machine) {
      */
     create_unimplemented_device("s32k3x8.peripherals", S32K3_PERIPH_BASE,
                                 16 * MiB);
+    s32k389_init_flash_ctrl(s, &s->armv7m);
 
     // Initialize the board's console and simple serial helpers first so the
     // machine can expose UART traffic before the rest of the peripheral set is
@@ -864,6 +911,8 @@ static void s32k389_init(MachineState* machine) {
         return;
     }
  
+    s32k389_init_siul2(s, &s->armv7m);
+
     // Initialize the FlexIO UART channels used for board-level loopback
     dev = qdev_new(TYPE_S32K3_FLEXIO_UART);
     s->flexio = dev;

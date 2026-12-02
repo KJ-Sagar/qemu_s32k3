@@ -18,6 +18,8 @@
 #include "hw/net/npcm_gmac.h"
 #include "hw/ssi/s32k3_qspi.h"
 #include "hw/audio/s32k3_sai.h"
+#include "hw/gpio/s32k3_siul2.h"
+#include "hw/misc/s32k389_flash.h"
 
 #define TYPE_S32K389 MACHINE_TYPE_NAME("s32k389")
 OBJECT_DECLARE_SIMPLE_TYPE(S32K389State, S32K389)
@@ -83,6 +85,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(S32K389State, S32K389)
  
 // Peripheral definitions
 #define S32K3_PERIPH_BASE           0x40000000
+#define S32K3_SIUL2_BASE            0x40290000
+#define S32K3_SIUL2_IRQ0             53
 
 // MSCM (Miscellaneous System Control Module), verified against
 // S32K3xx_memory_map.xlsx. Early startup code reads CPXTYPE at offset 0x04
@@ -402,6 +406,8 @@ typedef struct S32K389State {
   Clock* sysclk;
  
   DeviceState* uart;
+  DeviceState* siul2;
+  DeviceState* flash_ctrl;
   DeviceState* flexio;
   DeviceState* lpspi[S32K389_NUM_LPSPI];
   DeviceState* lpi2c[S32K389_NUM_LPI2C];
