@@ -4,6 +4,9 @@ config PL061
 config GPIO_KEY
     bool
 
+config S32K3_SIUL2
+    bool
+
 config GPIO_MPC8XXX
     bool
 

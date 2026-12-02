@@ -412,11 +412,14 @@ static void s32k3_lpspi_instance_init(Object *obj)
     sysbus_init_mmio(sbd, &s->iomem);
     sysbus_init_irq(sbd, &s->irq);
 
-    s->spi = ssi_create_bus(DEVICE(obj), "spi");
 }
 
 static void s32k3_lpspi_realize(DeviceState *dev, Error **errp)
 {
+    S32K3LPSPIState *s = S32K3_LPSPI(dev);
+    g_autofree char *bus_name = g_strdup_printf("lpspi%u", s->instance_id);
+
+    s->spi = ssi_create_bus(dev, bus_name);
     s32k3_lpspi_reset(dev);
 }
 
