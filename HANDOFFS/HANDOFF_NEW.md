@@ -82,7 +82,7 @@ The model currently creates:
 - 2 GMAC Ethernet instances.
 - One QuadSPI instance.
 - 2 SAI instances.
-- Minimal MSCM, MC_ME, clock-generator, STCU2, and other boot-support stubs.
+- Shared RM-table MSCM (with IRQ router), MC_RGM, DCM_GPR, SXOSC, RTC, Configuration_GPR and STCU2 (register level, `0x403A0000`); MC_ME and the clock-generator remain stand-ins.
 
 The machine forces four CPUs:
 
@@ -285,8 +285,9 @@ S32K389-specific NVIC fork exists.
 ### 4.3 Board IRQ wiring
 
 The board connects peripheral IRQ outputs with
-`sysbus_connect_irq()` and `qdev_get_gpio_in()` to core 0's ARMv7-M NVIC.
-Wired groups include:
+`sysbus_connect_irq()` into the MSCM interrupt router
+(`s32k389_periph_irq()`, `hw/misc/s32k3_sysregs.c`), which forwards each IRQ to
+the ARMv7-M NVIC of every core enabled in `MSCM.IRSPRCn`. Wired groups include:
 
 - LPUART3.
 - FlexIO.
@@ -301,10 +302,12 @@ Wired groups include:
 - QuadSPI.
 - 2 SAI instances.
 
-Only core 0 receives board peripheral IRQs. Cores 1–3 have independent
-Cortex-M7/NVIC instances but no peripheral interrupt-routing policy has been
-implemented. Firmware that expects a peripheral interrupt on a secondary
-core needs a future routing design.
+Routing policy: IRSPRCn resets to `0x1` (core 0 only) rather than the RM's
+`0xF`, because QEMU starts all four cores on the same image; use
+`-machine s32k389,irq-all-cores=on` for `0xF`. Firmware can steer any IRQ to
+cores 1–3 (and lock it) by writing IRSPRCn. Covered by
+`s32k389/interrupt/mscm-irq-routing*`. No test runs guest code on cores 1–3
+yet, and lockstep mode is not modelled.
 
 ### 4.4 IRQ confidence
 
@@ -712,8 +715,8 @@ Priority order:
 
 - Keep the S32K389 machine at four Cortex-M7 cores unless the test explicitly
   targets a reduced-core configuration.
-- Preserve core 0 peripheral IRQ wiring while secondary-core routing is
-  unresolved.
+- Keep the MSCM IRSPRC reset default at core 0 only unless a test opts in with
+  `irq-all-cores=on`.
 - Keep SWT timer behavior tied to QEMU virtual time and the generic
   `-watchdog-action` mechanism.
 - Keep GMAC0 launcher ID as `gmac0`; existing scripts depend on it.

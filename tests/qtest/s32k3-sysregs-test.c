@@ -139,6 +139,21 @@ static void check_stcu2(const char *machine)
     qtest_quit(qts);
 }
 
+/* Blocks added to S32K389 with the shared RM-table model. */
+static void test_s32k389_system_blocks(void)
+{
+    QTestState *qts = qtest_init("-machine s32k389");
+
+    g_assert_cmphex(qtest_readl(qts, CONFIG_GPR_BASE + 0x64), ==, 0xa0000003);
+    g_assert_cmphex(qtest_readl(qts, MC_RGM_BASE + 0x00), ==, 1);   /* F_POR */
+    qtest_writel(qts, MC_RGM_BASE + 0x00, 1);
+    g_assert_cmphex(qtest_readl(qts, MC_RGM_BASE + 0x00), ==, 0);
+    /* MSCM: shared model; CPXNUM for the observing core, 4 cores' TYPE words. */
+    g_assert_cmphex(qtest_readl(qts, MSCM_BASE + 0x04), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, MSCM_BASE + 0x80), ==, 0x434d3733);
+    qtest_quit(qts);
+}
+
 static void test_stcu2_s32k388(void)
 {
     check_stcu2("s32k388");
@@ -290,6 +305,7 @@ int main(int argc, char **argv)
     qtest_add_func("s32k388/sysregs/rtc", test_rtc);
     qtest_add_func("s32k388/sysregs/stcu2", test_stcu2_s32k388);
     qtest_add_func("s32k389/sysregs/stcu2", test_stcu2_s32k389);
+    qtest_add_func("s32k389/sysregs/system-blocks", test_s32k389_system_blocks);
     qtest_add_func("s32k388/siul2/pad-presence", test_siul2_pads);
     return g_test_run();
 }

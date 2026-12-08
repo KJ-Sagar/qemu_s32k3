@@ -2,6 +2,8 @@
 
 ## Scope and status
 
+> Superseded for the board-wide picture by `S32K388_S32K389_STATUS_REPORT.md` and `S32K3_DEVICE_EVIDENCE_MATRIX.md`. The S32K388 board now has the same SIUL2/flash-controller/UART/SPI/ADC/GMAC test coverage (`tests/qtest/s32k388-*`), and S32K389 peripheral IRQs are routed through the MSCM router (IRSPRC).
+
 The S32K389 board now instantiates SIUL2 at `0x40290000`, alongside its
 existing LPUART3 console, six LPSPI controllers, and dual program-flash
 controllers with ERM0 reporting. Focused qtests exercise GPIO input/output,

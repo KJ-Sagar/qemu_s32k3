@@ -947,6 +947,31 @@ static void s32k389_init(MachineState* machine) {
     memory_region_add_subregion_overlap(system_memory, S32K3_MC_ME_BASE,
                                         &s->mc_me, 1);
 
+    // MC_RGM, DCM_GPR, SXOSC, RTC and Configuration_GPR: same RM register
+    // tables as S32K388.  MC_ME stays on the board's own stand-in above (its
+    // all-ones COFB status reads are what the S32K389 examples poll).
+    {
+        static const struct { unsigned module; hwaddr base; int irq; } blk[] = {
+            { S32K3_SYSREGS_MC_RGM, S32K3_MC_RGM_BASE_ADDR, -1 },
+            { S32K3_SYSREGS_DCM, S32K3_DCM_BASE_ADDR, -1 },
+            { S32K3_SYSREGS_SXOSC, S32K3_SXOSC_BASE_ADDR, -1 },
+            { S32K3_SYSREGS_CONFIG_GPR, S32K3_CONFIG_GPR_BASE_ADDR, -1 },
+            { S32K3_SYSREGS_RTC, S32K3_RTC_BASE_ADDR, S32K3_RTC_IRQ },
+        };
+
+        for (int i = 0; i < ARRAY_SIZE(blk); i++) {
+            DeviceState *d = qdev_new(TYPE_S32K3_SYSREGS);
+
+            qdev_prop_set_uint32(d, "module", blk[i].module);
+            sysbus_realize_and_unref(SYS_BUS_DEVICE(d), &error_fatal);
+            sysbus_mmio_map_overlap(SYS_BUS_DEVICE(d), 0, blk[i].base, 1);
+            if (blk[i].irq >= 0) {
+                sysbus_connect_irq(SYS_BUS_DEVICE(d), 0,
+                                   s32k389_periph_irq(blk[i].irq));
+            }
+        }
+    }
+
     // STCU2 (RM chapter 54, base 0x403A0000 per the memory-map workbook).
     {
         DeviceState *stcu = qdev_new(TYPE_S32K3_SYSREGS);
