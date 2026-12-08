@@ -40,10 +40,19 @@ void s32k3_flexio_uart_receive_byte(void *opaque, uint8_t byte)
     s32k3_flexio_uart_update_irq(s);
 }
 
+void s32k3_flexio_uart_set_console(S32K3FlexIOUARTState *s,
+                                   S32K3X8LPUARTState *console)
+{
+    s->console = console;
+}
+
 void s32k3_flexio_uart_connect_lpuart(S32K3FlexIOUARTState *s,
                                       S32K3X8LPUARTState *lpuart)
 {
     s->lpuart = lpuart;
+    if (!s->console) {
+        s->console = lpuart;
+    }
     s32k3x8_lpuart_set_tx_sink(lpuart, s32k3_flexio_uart_receive_byte, s);
 }
 
@@ -108,7 +117,7 @@ static void s32k3_flexio_uart_write(void *opaque, hwaddr offset,
              * Also mirror that external TX signal to the selected console.
              */
             s32k3x8_lpuart_receive_byte(s->lpuart, byte);
-            s32k3x8_lpuart_write_console(s->lpuart, byte);
+            s32k3x8_lpuart_write_console(s->console, byte);
         }
         R(s, FLEXIO_SHIFTSTAT) |= BIT(FLEXIO_TX_CHANNEL);
         break;

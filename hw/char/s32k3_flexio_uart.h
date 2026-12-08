@@ -15,10 +15,13 @@ struct S32K3FlexIOUARTState {
     MemoryRegion iomem;
     qemu_irq irq;
     uint32_t regs[S32K3_FLEXIO_UART_SIZE / sizeof(uint32_t)];
-    S32K3X8LPUARTState *lpuart;
+    S32K3X8LPUARTState *lpuart;     /* cross-connected LPUART (RX/TX path) */
+    S32K3X8LPUARTState *console;    /* instance with the host chardev, or NULL */
 };
 
 void s32k3_flexio_uart_connect_lpuart(S32K3FlexIOUARTState *s, S32K3X8LPUARTState *lpuart);
+/* Mirror FlexIO TX to this LPUART's host chardev (defaults to 'lpuart'). */
+void s32k3_flexio_uart_set_console(S32K3FlexIOUARTState *s, S32K3X8LPUARTState *console);
 void s32k3_flexio_uart_receive_byte(void *opaque, uint8_t byte);
 
 #endif

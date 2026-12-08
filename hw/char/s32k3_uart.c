@@ -282,10 +282,17 @@ static void s32k3x8_lpuart_write(void *opaque, hwaddr addr, uint64_t val, unsign
                 fifo_push(s, ch, true);
                 
                 /* Immediately handle transmission - simulates hardware automatically taking data from FIFO */
-                if (qemu_chr_fe_backend_connected(&s->chr)) {
-                    /* Take data from FIFO and transmit */
+                {
+                    /*
+                     * Take data from FIFO and transmit.  The FIFO drains even
+                     * without a host chardev (e.g. an instance that only
+                     * feeds FlexIO), otherwise TC/TDRE would never recover.
+                     */
                     uint8_t tx_byte = fifo_pop(s, true);
-                    qemu_chr_fe_write(&s->chr, &tx_byte, 1);
+
+                    if (qemu_chr_fe_backend_connected(&s->chr)) {
+                        qemu_chr_fe_write(&s->chr, &tx_byte, 1);
+                    }
                     if (s->tx_sink) {
                         s->tx_sink(s->tx_sink_opaque, tx_byte);
                     }

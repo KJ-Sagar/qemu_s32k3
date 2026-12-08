@@ -80,6 +80,8 @@ static const S32K3SysRegsTable s32k3_tables[S32K3_SYSREGS_NUM_MODULES] = {
 #define ME_MODE_CONF_FUNC  BIT(1)
 #define ME_MODE_CONF_STBY  BIT(15)
 #define ME_NUM_PRTN        3
+#define ME_PRTN0_CORE2_STAT 0x188
+#define ME_CORE_STAT_WFI   BIT(31)
 #define ME_NUM_CORES       6
 
 /* RTC */
@@ -500,6 +502,15 @@ static uint32_t sysregs_read32(S32K3SysRegsState *s, hwaddr off)
     case S32K3_SYSREGS_MC_ME:
         if (off == ME_CTL_KEY) {
             return s->key_armed ? ME_KEY_INV : ME_KEY;
+        }
+        if (off == ME_PRTN0_CORE2_STAT) {
+            /*
+             * Core 2 of partition 0 is the HSE core (ADDR 0x00FFFC00).  Its
+             * WFI field mirrors the live WFISTANDBY signal (RM 46.7.23).  The
+             * HSE firmware is not emulated, so model it as booted and idle;
+             * application clock setup polls this bit.  (Assumption.)
+             */
+            return *r | ME_CORE_STAT_WFI;
         }
         break;
     case S32K3_SYSREGS_RTC:

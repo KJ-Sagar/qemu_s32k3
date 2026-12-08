@@ -601,10 +601,24 @@ static void s32k388_init(MachineState* machine) {
         return;
     }
 
+    /*
+     * LPUART0 (0x40328000, IRQ 141 per the interrupt workbook).  The
+     * LpuartFlexio example sends on it and receives through FlexIO, so FlexIO
+     * is wired to this instance; it has no host chardev of its own.
+     */
+    dev = qdev_new(TYPE_S32E8_LPUART);
+    qdev_prop_set_uint32(dev, "lpuart_id", 0);
+    s->uart0 = dev;
+    if (!s32k388_realize_sysbus_device(dev, &s->armv7m, S32K3_UART_BASE,
+                                        S32K3_LPUART0_IRQ, "LPUART0")) {
+        return;
+    }
+
     // Initialize the FlexIO UART channels used for board-level loopback
     dev = qdev_new(TYPE_S32K3_FLEXIO_UART);
     s->flexio = dev;
-    s32k3_flexio_uart_connect_lpuart(S32K3_FLEXIO_UART(dev), S32K3X8_LPUART(s->uart));
+    s32k3_flexio_uart_set_console(S32K3_FLEXIO_UART(dev), S32K3X8_LPUART(s->uart));
+    s32k3_flexio_uart_connect_lpuart(S32K3_FLEXIO_UART(dev), S32K3X8_LPUART(s->uart0));
     if (!s32k388_realize_sysbus_device(dev, &s->armv7m, S32K3_FLEXIO_BASE,
                                         S32K3_FLEXIO_IRQ, "FlexIO UART")) {
         return;
