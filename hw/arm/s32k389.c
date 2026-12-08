@@ -17,6 +17,7 @@
 #include "hw/i2c/s32k3_lpi2c.h"
 #include "hw/watchdog/s32k3_swt.h"
 #include "hw/misc/s32k3_crc.h"
+#include "hw/misc/s32k3_sysregs.h"
 #include "hw/adc/s32k3_adc.h"
 #include "hw/timer/s32k3_emios.h"
 #include "hw/dma/s32k3_edma.h"
@@ -141,52 +142,6 @@ static const MemoryRegionOps s32k389_clkgen_ops = {
     .impl.min_access_size = 4,
     .impl.max_access_size = 4,
     .valid.min_access_size = 4,
-    .valid.max_access_size = 4,
-};
-
-/*
- * MSCM minimal model.
- *
- * NXP startup code reads CPXTYPE at 0x04 for the current core ID and a
- * TCM-mode word at 0x14 when choosing lockstep vs split-lock TCM bounds.
- */
-static uint64_t s32k389_mscm_read(void *opaque, hwaddr offset, unsigned size)
-{
-    if (offset + size > S32K3_MSCM_SIZE) {
-        qemu_log_mask(LOG_GUEST_ERROR,
-                      "s32k389.mscm: invalid read size %u @0x%"
-                      HWADDR_PRIx "\n", size, offset);
-        return 0;
-    }
-
-    switch (offset) {
-    case 0x04:
-        return current_cpu ? (current_cpu->cpu_index & 0x7) : 0;
-    case 0x14:
-        return 0;
-    default:
-        return 0;
-    }
-}
-
-static void s32k389_mscm_write(void *opaque, hwaddr offset,
-                               uint64_t value, unsigned size)
-{
-    if (offset + size > S32K3_MSCM_SIZE) {
-        qemu_log_mask(LOG_GUEST_ERROR,
-                      "s32k389.mscm: invalid write size %u @0x%"
-                      HWADDR_PRIx " (value 0x%" PRIx64 ")\n",
-                      size, offset, value);
-    }
-}
-
-static const MemoryRegionOps s32k389_mscm_ops = {
-    .read = s32k389_mscm_read,
-    .write = s32k389_mscm_write,
-    .endianness = DEVICE_LITTLE_ENDIAN,
-    .impl.min_access_size = 1,
-    .impl.max_access_size = 4,
-    .valid.min_access_size = 1,
     .valid.max_access_size = 4,
 };
 
@@ -343,6 +298,23 @@ static void s32k389_init_extra_core(S32K389State *s, MemoryRegion *system_memory
     qemu_log_mask(CPU_LOG_INT, "Core %d (%s) initialized\n", core_num, name_prefix);
 }
 
+/*
+ * Every peripheral interrupt goes through the MSCM interrupt router
+ * (IRSPRCn), which forwards it to the NVIC of each core it is enabled for.
+ * The router is created right after core 0 and is looked up by name so the
+ * init helpers (which only get the ARMv7MState) need no extra argument.
+ */
+static DeviceState *s32k389_mscm(void)
+{
+    return DEVICE(object_resolve_path_component(
+                      object_resolve_path("/machine", NULL), "mscm"));
+}
+
+static qemu_irq s32k389_periph_irq(int irq)
+{
+    return qdev_get_gpio_in_named(s32k389_mscm(), "irq-in", irq);
+}
+
 static bool s32k389_realize_sysbus_device(DeviceState *dev,
                                            ARMv7MState *armv7m,
                                            hwaddr base, int irq,
@@ -369,7 +341,7 @@ static bool s32k389_realize_sysbus_device(DeviceState *dev,
 
     if (irq >= 0) {
         sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0,
-                           qdev_get_gpio_in(DEVICE(armv7m), irq));
+                           s32k389_periph_irq(irq));
     }
 
     return true;
@@ -438,7 +410,7 @@ static void s32k389_init_flexcan(S32K389State *s, ARMv7MState *armv7m) {
         sysbus_mmio_map(SYS_BUS_DEVICE(dev), 0, flexcan_bases[i]);
  
         sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0,
-                            qdev_get_gpio_in(DEVICE(armv7m), flexcan_mb_irq[i]));
+                            s32k389_periph_irq(flexcan_mb_irq[i]));
     }
  
     qemu_log_mask(CPU_LOG_INT, "FlexCAN instances initialized\n");
@@ -499,8 +471,7 @@ static void s32k389_init_siul2(S32K389State *s, ARMv7MState *armv7m)
     sysbus_mmio_map_overlap(SYS_BUS_DEVICE(dev), 0, S32K3_SIUL2_BASE, 1);
     for (i = 0; i < S32K3_SIUL2_NUM_IRQS; i++) {
         sysbus_connect_irq(SYS_BUS_DEVICE(dev), i,
-                           qdev_get_gpio_in(DEVICE(armv7m),
-                                            S32K3_SIUL2_IRQ0 + i));
+                           s32k389_periph_irq(S32K3_SIUL2_IRQ0 + i));
     }
 }
 
@@ -546,11 +517,9 @@ static void s32k389_init_flash_ctrl(S32K389State *s, ARMv7MState *armv7m)
                             S32K389_PFC1_ALT_BASE, 1);
     sysbus_mmio_map_overlap(SYS_BUS_DEVICE(dev), 4, S32K389_ERM0_BASE, 1);
     sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0,
-                       qdev_get_gpio_in(DEVICE(armv7m),
-                                        S32K389_ERM_SINGLE_IRQ));
+                       s32k389_periph_irq(S32K389_ERM_SINGLE_IRQ));
     sysbus_connect_irq(SYS_BUS_DEVICE(dev), 1,
-                       qdev_get_gpio_in(DEVICE(armv7m),
-                                        S32K389_ERM_MULTI_IRQ));
+                       s32k389_periph_irq(S32K389_ERM_MULTI_IRQ));
 }
 
 static void s32k389_init_lpi2c(S32K389State *s, ARMv7MState *armv7m) {
@@ -708,8 +677,7 @@ static void s32k389_init_edma(S32K389State *s, ARMv7MState *armv7m) {
 
     for (int i = 0; i < S32K3_EDMA_NUM_CHANNELS; i++) {
         sysbus_connect_irq(SYS_BUS_DEVICE(dev), i,
-                            qdev_get_gpio_in(DEVICE(armv7m),
-                                             S32K3_EDMA_IRQ_BASE + i));
+                            s32k389_periph_irq(S32K3_EDMA_IRQ_BASE + i));
     }
 
     qemu_log_mask(CPU_LOG_INT, "eDMA initialized\n");
@@ -781,17 +749,14 @@ static void s32k389_init_gmac(S32K389State *s, MachineState *machine)
         sysbus_realize(SYS_BUS_DEVICE(&s->gmac[i]), &error_fatal);
         sysbus_mmio_map(SYS_BUS_DEVICE(&s->gmac[i]), 0, gmac_bases[i]);
         sysbus_connect_irq(SYS_BUS_DEVICE(&s->gmac[i]), 0,
-                           qdev_get_gpio_in(DEVICE(&s->armv7m),
-                                            gmac_irqs[i]));
+                           s32k389_periph_irq(gmac_irqs[i]));
         for (int channel = 0; channel < S32K389_GMAC_DMA_CHANNELS;
              channel++) {
             sysbus_connect_irq(SYS_BUS_DEVICE(&s->gmac[i]), channel + 1,
-                               qdev_get_gpio_in(DEVICE(&s->armv7m),
-                                                gmac_tx_irqs[i][channel]));
+                               s32k389_periph_irq(gmac_tx_irqs[i][channel]));
             sysbus_connect_irq(SYS_BUS_DEVICE(&s->gmac[i]),
                                channel + 1 + S32K389_GMAC_DMA_CHANNELS,
-                               qdev_get_gpio_in(DEVICE(&s->armv7m),
-                                                gmac_rx_irqs[i][channel]));
+                               s32k389_periph_irq(gmac_rx_irqs[i][channel]));
         }
     }
 
@@ -819,7 +784,7 @@ static void s32k389_init_qspi(S32K389State *s, ARMv7MState *armv7m) {
     sysbus_mmio_map(SYS_BUS_DEVICE(dev), 0, S32K3_QSPI_BASE);
     sysbus_mmio_map(SYS_BUS_DEVICE(dev), 1, S32K3_QSPI_ARDB_BASE);
     sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0,
-                        qdev_get_gpio_in(DEVICE(armv7m), S32K3_QSPI_IRQ));
+                        s32k389_periph_irq(S32K3_QSPI_IRQ));
 
     qemu_log_mask(CPU_LOG_INT, "QuadSPI initialized\n");
 }
@@ -948,6 +913,28 @@ static void s32k389_init(MachineState* machine) {
      */
     create_unimplemented_device("s32k3x8.peripherals", S32K3_PERIPH_BASE,
                                 16 * MiB);
+
+    /*
+     * MSCM with the interrupt router.  CPxCFG2 reports the modelled TCM
+     * sizes (DTCMSZ=9: 128 KB, ITCMSZ=8: 64 KB), i.e. the non-lockstep
+     * layout.  IRSPRC reset is 0x1 (core 0 only) instead of the RM's 0xF:
+     * on silicon cores 1-3 are held in reset until the boot core releases
+     * them, whereas QEMU starts all four on the same image, so a 0xF default
+     * would run every ISR four times.  Software (or -machine
+     * s32k389,irq-all-cores=on for the RM value 0xF) can still enable cores 1-3 per IRQ.
+     */
+    dev = qdev_new(TYPE_S32K3_SYSREGS);
+    object_property_add_child(OBJECT(machine), "mscm", OBJECT(dev));
+    qdev_prop_set_uint32(dev, "module", S32K3_SYSREGS_MSCM);
+    qdev_prop_set_uint32(dev, "cpxcfg2", 0x09080000);
+    qdev_prop_set_uint32(dev, "irsprc-reset", s->irq_all_cores ? 0xf : 0x1);
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
+    /* Must overlay the broad eDMA channel mapping at 0x40210000. */
+    sysbus_mmio_map_overlap(SYS_BUS_DEVICE(dev), 0, S32K3_MSCM_BASE, 2);
+    for (int i = 0; i < 240; i++) {
+        qdev_connect_gpio_out_named(dev, "core-irq-0", i,
+                                    qdev_get_gpio_in(DEVICE(&s->armv7m), i));
+    }
     s32k389_init_flash_ctrl(s, &s->armv7m);
 
     // Initialize the board's console and simple serial helpers first so the
@@ -1010,13 +997,6 @@ static void s32k389_init(MachineState* machine) {
     s32k389_init_qspi(s, &s->armv7m);
     s32k389_init_sai(s, &s->armv7m);
  
-    // Real MSCM aperture. This must overlay the broad eDMA channel mapping
-    // too, because the older eDMA model exposes all 32 TCD windows as one
-    // contiguous block starting at 0x40210000.
-    memory_region_init_io(&s->mscm, NULL, &s32k389_mscm_ops, s,
-                          "s32k389.mscm", S32K3_MSCM_SIZE);
-    memory_region_add_subregion_overlap(system_memory, S32K3_MSCM_BASE,
-                                        &s->mscm, 2);
     // Generic stub for FIRC/FXOSC/MC_CGM range (0x402D0000-0x402DBFFF, 48KB).
     // Still needs _overlap since it sits inside the 16MiB catch-all above.
     memory_region_init_io(&s->clkgen_stub, NULL, &s32k389_clkgen_ops, s,
@@ -1060,11 +1040,33 @@ static void s32k389_init(MachineState* machine) {
     s32k389_init_extra_core(s, system_memory, &s->core3, &s->core3_mem,
                             &s->core3_itcm, &s->core3_dtcm,
                             &s->core3_dtcm_stack, "core3", 3);
+    {
+        ARMv7MState *extra[3] = { &s->core1, &s->core2, &s->core3 };
+        char pin[16];
+
+        for (int c = 0; c < 3; c++) {
+            snprintf(pin, sizeof(pin), "core-irq-%d", c + 1);
+            for (int i = 0; i < 240; i++) {
+                qdev_connect_gpio_out_named(s32k389_mscm(), pin, i,
+                    qdev_get_gpio_in(DEVICE(extra[c]), i));
+            }
+        }
+    }
     s32k3_apply_ivt_vtor(&s->core1, INT_CODE_FLASH0_BASE, FLASH_SIZE);
     s32k3_apply_ivt_vtor(&s->core2, INT_CODE_FLASH0_BASE, FLASH_SIZE);
     s32k3_apply_ivt_vtor(&s->core3, INT_CODE_FLASH0_BASE, FLASH_SIZE);
 }
  
+static bool s32k389_get_irq_all_cores(Object *obj, Error **errp)
+{
+    return S32K389(obj)->irq_all_cores;
+}
+
+static void s32k389_set_irq_all_cores(Object *obj, bool value, Error **errp)
+{
+    S32K389(obj)->irq_all_cores = value;
+}
+
 static void s32k389_class_init(ObjectClass* oc, const void* data) {
     MachineClass* mc = MACHINE_CLASS(oc);
     mc->desc = "NXP S32K389 Development Board (Cortex-M7)";
@@ -1080,6 +1082,12 @@ static void s32k389_class_init(ObjectClass* oc, const void* data) {
     mc->min_cpus = S32K389_NUM_CORES;
     mc->max_cpus = S32K389_NUM_CORES;
     mc->default_ram_size = SRAM_SIZE;
+    object_class_property_add_bool(oc, "irq-all-cores",
+                                   s32k389_get_irq_all_cores,
+                                   s32k389_set_irq_all_cores);
+    object_class_property_set_description(oc, "irq-all-cores",
+        "Use the RM reset value 0xF for MSCM IRSPRCn (peripheral interrupts "
+        "reach all four cores) instead of core 0 only");
 }
  
 static void s32k389_instance_init(Object *obj)

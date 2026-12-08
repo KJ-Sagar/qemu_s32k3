@@ -55,12 +55,20 @@ struct S32K3SysRegsState {
 
     uint32_t module;                 /* S32K3SysRegsModule */
     uint32_t cpxcfg2;                /* MSCM: DTCMSZ/ITCMSZ word (0 = leave) */
+    uint32_t irsprc_reset;           /* MSCM: IRSPRCn reset value (RM: 0xF) */
     S32K3SysRegsState *rgm;          /* MC_ME link: where to log resets */
 
     uint32_t regs[S32K3_SYSREGS_MAX_WORDS];
 
     /* MSCM interrupt router (16-bit registers, 0x880 + 2n) */
     uint16_t irsprc[S32K3_MSCM_NUM_IRSPRC];
+    /*
+     * Interrupt fan-out: peripherals drive "irq-in" line n; the router
+     * forwards it to "core-irq-<c>" line n for every core c whose IRSPRCn
+     * bit is set.  Routing is re-evaluated whenever IRSPRCn changes.
+     */
+    bool irq_level[S32K3_MSCM_NUM_IRSPRC];
+    qemu_irq core_irq[4][S32K3_MSCM_NUM_IRSPRC];
 
     /* MC_RGM: reset history survives system reset (DES is POR-only) */
     bool por_done;

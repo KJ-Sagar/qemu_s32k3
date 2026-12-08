@@ -400,6 +400,7 @@ typedef struct S32K389State {
   MemoryRegion core2_itcm, core2_dtcm, core2_dtcm_stack;
   MemoryRegion core3_itcm, core3_dtcm, core3_dtcm_stack;
   MemoryRegion stcu2;
+  bool irq_all_cores;         // MSCM IRSPRC reset 0xF instead of 0x1
   uint32_t stcu2_bstart;
   uint32_t stcu2_algosel;
 
@@ -445,7 +446,6 @@ typedef struct S32K389State {
  
   MemoryRegion mc_me;         // real MC_ME peripheral (0x402DC000, switch-based ops)
   MemoryRegion clkgen_stub;   // generic stub for FIRC/FXOSC/MC_CGM range (0x402D0000)
-  MemoryRegion mscm;          // real MSCM aperture (0x40260000)
   uint32_t clkgen_regs[S32K3_CLKGEN_STUB_SIZE / sizeof(uint32_t)];
 } S32K389State;
  

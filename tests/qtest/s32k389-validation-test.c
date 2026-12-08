@@ -201,6 +201,102 @@ static void test_potentiometer_adc_samples(void)
     qtest_quit(qts);
 }
 
+/*
+ * MSCM interrupt router: IRSPRCn steers each peripheral IRQ to the NVICs of
+ * cores 0-3.  The ERM single-bit ECC interrupt (IRQ 36) is the stimulus; the
+ * NVIC input of one core at a time is observed through qtest IRQ intercept.
+ */
+#define MSCM_BASE             0x40260000
+#define MSCM_IRSPRC(n)        (MSCM_BASE + 0x880 + 2 * (n))
+
+static void raise_erm_single(QTestState *qts)
+{
+    const uint32_t cr2_enable = BIT(27) | BIT(26) | BIT(23) | BIT(22) |
+                                BIT(19) | BIT(18) | BIT(15) | BIT(14);
+
+    qtest_writel(qts, ERM_CR2, cr2_enable);
+    qtest_writel(qts, S32K389_PFC0_BASE + PFC_QEMU_ECC_ADDR, 0x00401230);
+    qtest_writel(qts, S32K389_PFC0_BASE + PFC_QEMU_ECC_INJECT,
+                 PFC_ECC_SINGLE);
+    g_assert_cmphex(qtest_readl(qts, ERM_SR2), ==, BIT(27));
+}
+
+static void test_irq_routing(void)
+{
+    const int irq = S32K389_ERM_SINGLE_IRQ;
+    QTestState *qts = qtest_init("-machine s32k389");
+
+    qtest_irq_intercept_in(qts, "/machine/armv7m");
+
+    /* Reset default: core 0 only (documented deviation from RM's 0xF). */
+    g_assert_cmphex(qtest_readw(qts, MSCM_IRSPRC(irq)), ==, 0x1);
+    raise_erm_single(qts);
+    g_assert_true(qtest_get_irq(qts, irq));
+
+    /* Steering core 0 away drops the line at its NVIC; 0 = disabled. */
+    qtest_writew(qts, MSCM_IRSPRC(irq), 0x2);
+    g_assert_false(qtest_get_irq(qts, irq));
+    qtest_writew(qts, MSCM_IRSPRC(irq), 0x0);
+    g_assert_false(qtest_get_irq(qts, irq));
+    /* Re-enabling while the source is still asserted raises it again. */
+    qtest_writew(qts, MSCM_IRSPRC(irq), 0xf);
+    g_assert_true(qtest_get_irq(qts, irq));
+    /* Clearing the source deasserts it. */
+    qtest_writel(qts, ERM_SR2, BIT(27));
+    g_assert_false(qtest_get_irq(qts, irq));
+
+    /* LOCK freezes the route; neighbouring IRQs are unaffected. */
+    qtest_writew(qts, MSCM_IRSPRC(irq), 0x8002);
+    qtest_writew(qts, MSCM_IRSPRC(irq), 0x0001);
+    g_assert_cmphex(qtest_readw(qts, MSCM_IRSPRC(irq)), ==, 0x8002);
+    g_assert_cmphex(qtest_readw(qts, MSCM_IRSPRC(irq + 1)), ==, 0x1);
+    /* Bits 4..14 are reserved. */
+    qtest_writew(qts, MSCM_IRSPRC(irq + 1), 0x7ff3);
+    g_assert_cmphex(qtest_readw(qts, MSCM_IRSPRC(irq + 1)), ==, 0x3);
+    qtest_quit(qts);
+}
+
+/* Observe the NVIC input of core @core (0..3) while IRSPRC is @routes. */
+static bool irq_seen_on_core(int core, const char *machine_opts,
+                             uint16_t routes)
+{
+    const int irq = S32K389_ERM_SINGLE_IRQ;
+    char *args = g_strdup_printf("-machine s32k389%s", machine_opts);
+    QTestState *qts = qtest_init(args);
+    bool seen;
+
+    g_free(args);
+    qtest_irq_intercept_in(qts, core ? (core == 1 ? "/machine/core1" :
+                                        core == 2 ? "/machine/core2" :
+                                                    "/machine/core3")
+                                     : "/machine/armv7m");
+    if (routes != 0xffff) {
+        qtest_writew(qts, MSCM_IRSPRC(irq), routes);
+    }
+    raise_erm_single(qts);
+    seen = qtest_get_irq(qts, irq);
+    qtest_quit(qts);
+    return seen;
+}
+
+static void test_irq_routing_cores(void)
+{
+    int c;
+
+    /* Each core sees the interrupt exactly when its IRSPRC bit is set. */
+    for (c = 0; c < 4; c++) {
+        g_assert_true(irq_seen_on_core(c, "", BIT(c)));
+        g_assert_false(irq_seen_on_core(c, "", 0xf & ~BIT(c)));
+    }
+    /* Default reset value reaches core 0 only; irq-all-cores=on is the RM's
+     * 0xF reset value. */
+    g_assert_true(irq_seen_on_core(0, "", 0xffff));
+    for (c = 1; c < 4; c++) {
+        g_assert_false(irq_seen_on_core(c, "", 0xffff));
+        g_assert_true(irq_seen_on_core(c, ",irq-all-cores=on", 0xffff));
+    }
+}
+
 #ifndef _WIN32
 static void write_le32(uint8_t *data, size_t offset, uint32_t value)
 {
@@ -291,6 +387,9 @@ int main(int argc, char **argv)
                    test_memory_region_boundaries);
     qtest_add_func("s32k389/adc/potentiometer-samples",
                    test_potentiometer_adc_samples);
+    qtest_add_func("s32k389/interrupt/mscm-irq-routing", test_irq_routing);
+    qtest_add_func("s32k389/interrupt/mscm-irq-routing-cores",
+                   test_irq_routing_cores);
 #ifndef _WIN32
     qtest_add_func("s32k389/interrupt/guest-uart-isr",
                    test_guest_uart_isr);

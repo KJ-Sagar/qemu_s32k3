@@ -473,6 +473,26 @@ bool s32k3_mscm_irq_routed(S32K3SysRegsState *mscm, unsigned irq, unsigned core)
     return mscm->irsprc[irq] & BIT(core);
 }
 
+static void mscm_route(S32K3SysRegsState *s, unsigned irq)
+{
+    unsigned c;
+
+    for (c = 0; c < 4; c++) {
+        if (s->core_irq[c][irq]) {
+            qemu_set_irq(s->core_irq[c][irq],
+                         s->irq_level[irq] && (s->irsprc[irq] & BIT(c)));
+        }
+    }
+}
+
+static void mscm_irq_in(void *opaque, int irq, int level)
+{
+    S32K3SysRegsState *s = opaque;
+
+    s->irq_level[irq] = level;
+    mscm_route(s, irq);
+}
+
 static unsigned mscm_this_core(void)
 {
     return current_cpu ? (current_cpu->cpu_index & 3) : 0;
@@ -607,7 +627,8 @@ static void sysregs_write(void *opaque, hwaddr offset, uint64_t value,
 
         if (idx < S32K3_MSCM_NUM_IRSPRC && size == 2 && !(offset & 1)) {
             if (!(s->irsprc[idx] & MSCM_IRSPRC_LOCK)) {
-                s->irsprc[idx] = value & 0x801f;
+                s->irsprc[idx] = value & 0x800f;
+                mscm_route(s, idx);
             }
             return;
         }
@@ -650,7 +671,10 @@ static void sysregs_reset_hold(Object *obj, ResetType type)
         timer_del(s->timer);
     }
     for (i = 0; i < S32K3_MSCM_NUM_IRSPRC; i++) {
-        s->irsprc[i] = MSCM_IRSPRC_RESET;
+        s->irsprc[i] = s->irsprc_reset & 0xf;
+        if (s->module == S32K3_SYSREGS_MSCM) {
+            mscm_route(s, i);
+        }
     }
     if (s->module == S32K3_SYSREGS_MSCM && s->cpxcfg2) {
         s->regs[0x14 >> 2] = s->cpxcfg2;
@@ -690,11 +714,25 @@ static void sysregs_realize(DeviceState *dev, Error **errp)
     sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->mmio);
     sysbus_init_irq(SYS_BUS_DEVICE(dev), &s->irq);
     s->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, rtc_timer_cb, s);
+    if (s->module == S32K3_SYSREGS_MSCM) {
+        unsigned c;
+        char name[16];
+
+        qdev_init_gpio_in_named(dev, mscm_irq_in, "irq-in",
+                                S32K3_MSCM_NUM_IRSPRC);
+        for (c = 0; c < 4; c++) {
+            snprintf(name, sizeof(name), "core-irq-%u", c);
+            qdev_init_gpio_out_named(dev, s->core_irq[c], name,
+                                     S32K3_MSCM_NUM_IRSPRC);
+        }
+    }
 }
 
 static const Property sysregs_props[] = {
     DEFINE_PROP_UINT32("module", S32K3SysRegsState, module, 0),
     DEFINE_PROP_UINT32("cpxcfg2", S32K3SysRegsState, cpxcfg2, 0),
+    DEFINE_PROP_UINT32("irsprc-reset", S32K3SysRegsState, irsprc_reset,
+                       MSCM_IRSPRC_RESET),
     DEFINE_PROP_LINK("rgm", S32K3SysRegsState, rgm, TYPE_S32K3_SYSREGS,
                      S32K3SysRegsState *),
 };
