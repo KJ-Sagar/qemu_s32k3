@@ -407,6 +407,7 @@ typedef struct S32K389State {
  
   DeviceState* uart;
   DeviceState* siul2;
+  DeviceState* board_io;
   DeviceState* flash_ctrl;
   DeviceState* flexio;
   DeviceState* lpspi[S32K389_NUM_LPSPI];

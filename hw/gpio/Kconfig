@@ -7,6 +7,9 @@ config GPIO_KEY
 config S32K3_SIUL2
     bool
 
+config S32K389_USER_IO
+    bool
+
 config GPIO_MPC8XXX
     bool
 

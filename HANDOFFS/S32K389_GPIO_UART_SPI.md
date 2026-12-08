@@ -7,7 +7,8 @@ existing LPUART3 console, six LPSPI controllers, and dual program-flash
 controllers with ERM0 reporting. Focused qtests exercise GPIO input/output,
 edge interrupts through the NVIC, UART host/guest communication, an SPI
 transaction with QEMU's M25P80 flash model, PFC/ERM event reporting, memory
-region boundaries, and a guest UART interrupt handler.
+region boundaries, a guest UART interrupt handler, and the board's buttons,
+LED channels, and potentiometer sample inputs.
 
 This is a low-to-moderate fidelity software-validation model, not an electrical
 or cycle-accurate simulation. The GPIO data path and external interrupt logic
@@ -47,6 +48,50 @@ model. IFER0 is retained for readback, but glitch filtering and IFMCR/IFCPR
 timing are not implemented. Non-GPIO alternate peripheral functions, analog
 behavior, pulls, pad drive/electrical properties, and package-level wiring are
 not simulated.
+
+## Board user controls
+
+The board instantiates a QEMU-only user-I/O device with two logical button
+inputs and six LED outputs (two RGB LEDs). Buttons 0 and 1 feed SIUL2 GPIO pad
+indices 0 and 1; LED channels 0 through 5 observe GPIO output pads 2 through
+7. These pad assignments are provisional QEMU panel wiring and are **not**
+verified against the physical board schematic. Button levels are passed
+directly through (level 1 is asserted); LED outputs are logic-level only and
+do not model current, color mixing, or electrical characteristics.
+
+ADC external channels 0 and 1 accept configurable potentiometer samples,
+defaulting to mid-scale. For example:
+
+```sh
+qemu-system-arm -machine s32k389 \
+  -global s32k3-adc.pot0-sample=291 \
+  -global s32k3-adc.pot1-sample=2748
+```
+
+The values are 12-bit conversion codes, not analog voltages. Other ADC
+channels still return the fixed mid-scale sample. The qtests validate button
+to GPDI, GPIO output to LED logic level, and the two ADC conversion results.
+The physical pad/channel assignments still need schematic confirmation.
+
+## Physical-board devices not modeled as chips
+
+The physical board's dual TJA1120 Ethernet PHYs, TJA1463/TJA144x CAN
+transceivers, quad TJA1124 LIN transceiver, and FS26/FS27/PF5020 PMICs are
+not yet represented by chip-specific QEMU models:
+
+- The two S32K389 GMACs have a simplified internal Clause 22 PHY register
+  bank. This does not model TJA1120 Clause 45/automotive Ethernet PHY
+  behavior, link negotiation, or the physical Ethernet interface.
+- FlexCAN instances can connect to QEMU CAN buses, which represent the
+  logical CAN network. The board does not model TJA transceiver modes,
+  standby/wake behavior, physical faults, or CAN-FD controller behavior;
+  the current FlexCAN model supports classic CAN frames up to 8 bytes.
+- The board currently instantiates LPUART3 as a console, not four LIN
+  channels. There is no TJA1124 LIN framing, wake/sleep, or bus-level model.
+- No FS26/FS27 SPI or PF5020 I2C device is attached. Power sequencing,
+  regulator state, watchdog/safety status, and PMIC fault reporting are not
+  simulated. Exact bus/pin wiring and device register protocols require
+  verified board documentation before a chip-specific model can be claimed.
 
 ## LPUART3
 
@@ -115,10 +160,11 @@ QTEST_QEMU_BINARY=build/qemu-system-arm build/tests/qtest/s32k389-validation-tes
 QTEST_QEMU_BINARY=build/qemu-system-arm build/tests/qtest/s32k389-gmac-test
 ```
 
-The new I/O suite has four tests: GPIO register/signal behavior, EIRQ edge and
-NVIC behavior, serial UART TX/RX and IRQ behavior, and LPSPI-to-flash transfer
-and IRQ behavior. The validation suite has three tests: PFC/ERM ECC event and
-IRQ reporting, flash/SRAM region edge accesses, and Cortex-M7 guest ISR
+The I/O suite has five tests: GPIO register/signal behavior, EIRQ edge and
+NVIC behavior, user buttons and LED outputs, serial UART TX/RX and IRQ
+behavior, and LPSPI-to-flash transfer and IRQ behavior. The validation suite
+has four tests: PFC/ERM ECC event reporting, flash/memory region edge
+accesses, configurable potentiometer ADC samples, and Cortex-M7 guest ISR
 execution. For the ISR test, guest code enables UART IRQ 144, receives a host
 serial byte, reads the UART data register in its ISR, and writes a marker to
 SRAM; the qtest runs the guest under TCG. The existing S32K389 GMAC suite has

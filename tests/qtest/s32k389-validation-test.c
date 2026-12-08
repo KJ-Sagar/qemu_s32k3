@@ -8,6 +8,7 @@
 #include "libqtest.h"
 #include "qemu/bswap.h"
 #include "qemu/bitops.h"
+#include "hw/adc/s32k3_adc.h"
 #include "hw/char/s32k3_uart.h"
 #include "hw/misc/s32k389_flash.h"
 
@@ -38,6 +39,7 @@
 #define PFC_ECC_PORT1         BIT(8)
 #define SRAM_COUNTER          0x20400000
 #define UART_IRQ              144
+#define ADC0_BASE             0x400a0000
 
 static void close_temp_fd(int fd)
 {
@@ -179,6 +181,26 @@ static void test_memory_region_boundaries(void)
     qtest_quit(qts);
 }
 
+static void test_potentiometer_adc_samples(void)
+{
+    QTestState *qts = qtest_init("-machine s32k389 "
+                                 "-global s32k3-adc.pot0-sample=291 "
+                                 "-global s32k3-adc.pot1-sample=2748");
+
+    qtest_writel(qts, ADC0_BASE + S32K3_ADC_NCMR2, BIT(0) | BIT(1));
+    qtest_writel(qts, ADC0_BASE + S32K3_ADC_MCR,
+                 S32K3_ADC_MCR_NSTART);
+
+    g_assert_true(qtest_readl(qts, ADC0_BASE + S32K3_ADC_ECDR(0)) &
+                  S32K3_ADC_CDR_VALID);
+    g_assert_cmphex(qtest_readl(qts, ADC0_BASE + S32K3_ADC_ECDR(0)) &
+                    S32K3_ADC_CDR_CDATA_MASK, ==, 291);
+    g_assert_cmphex(qtest_readl(qts, ADC0_BASE + S32K3_ADC_ECDR(1)) &
+                    S32K3_ADC_CDR_CDATA_MASK, ==, 2748);
+
+    qtest_quit(qts);
+}
+
 #ifndef _WIN32
 static void write_le32(uint8_t *data, size_t offset, uint32_t value)
 {
@@ -267,6 +289,8 @@ int main(int argc, char **argv)
                    test_flash_ecc_reporting);
     qtest_add_func("s32k389/memory/region-boundaries",
                    test_memory_region_boundaries);
+    qtest_add_func("s32k389/adc/potentiometer-samples",
+                   test_potentiometer_adc_samples);
 #ifndef _WIN32
     qtest_add_func("s32k389/interrupt/guest-uart-isr",
                    test_guest_uart_isr);

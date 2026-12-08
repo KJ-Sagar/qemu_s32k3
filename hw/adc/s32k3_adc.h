@@ -21,9 +21,11 @@
  *     conversion-time model) converts every channel enabled in the
  *     matching NCMR group and posts VALID + EOC/ECH, exactly like real
  *     hardware but without the clock-cycle delay.
- * Since there's no physical analog signal in emulation, every channel
- * converts to a fixed mid-scale 12-bit value (0x800) - there is no
- * mechanism here to feed a "real" sensor reading in. Injected conversions
+ * Since there's no physical analog signal in emulation, channels normally
+ * convert to a fixed mid-scale 12-bit value (0x800). External channels 0
+ * and 1 can be configured through QOM properties for the board's
+ * potentiometers; this is a software-supplied sample, not analog electrical
+ * simulation. Injected conversions
  * (JCMR/JSTART), DMA requests, analog watchdogs, presampling, and
  * self-test/calibration registers are present as plain read/write storage
  * (so firmware probing/configuring them doesn't fault) but have no
@@ -114,6 +116,8 @@ struct S32K3ADCState {
     qemu_irq irq;
 
     uint32_t instance_id;
+    uint32_t pot0_sample;
+    uint32_t pot1_sample;
 
     /* Generic backing store for the whole register file (0x000-0x3B7).
      * Registers with real behavior are intercepted explicitly in

@@ -10,6 +10,7 @@
 #include "hw/core/sysbus.h"
 #include "hw/arm/s32k389.h"
 #include "hw/char/s32k3_uart.h"
+#include "hw/gpio/s32k389_user_io.h"
 #include "hw/net/s32k3_flexcan.h"
 #include "hw/char/s32k3_flexio_uart.h"
 #include "hw/ssi/s32k3_lpspi.h"
@@ -22,6 +23,9 @@
 #include "hw/net/npcm_gmac.h"
 #include "hw/ssi/s32k3_qspi.h"
 #include "hw/arm/boot.h"
+#include "hw/core/loader.h"
+#include "target/arm/cpu.h"
+#include "qemu/bswap.h"
 #include "hw/arm/machines-qom.h"
 #include "hw/core/qdev-properties.h"
 #include "monitor/qdev.h"
@@ -251,6 +255,34 @@ static const MemoryRegionOps s32k389_stcu2_ops = {
 };
 
 /*
+ * The S32K3 boot ROM locates the application through the IVT header at the
+ * start of code flash: tag 0x5AA55AA5 at +0x00 and the application boot
+ * (vector table) address at +0x0C.  Honour it so images whose vector table
+ * is not at the default 0x402000 (e.g. 0x400100) boot correctly; otherwise
+ * keep the compile-time default.
+ */
+#define S32K3_IVT_TAG          0x5AA55AA5u
+#define S32K3_IVT_BOOT_PTR_OFS 0x0C
+
+static void s32k3_apply_ivt_vtor(ARMv7MState *armv7m, hwaddr flash_base,
+                                 hwaddr flash_size)
+{
+    uint32_t *ivt = rom_ptr(flash_base, 16);
+    uint32_t vtor;
+
+    if (!ivt || ldl_le_p(&ivt[0]) != S32K3_IVT_TAG) {
+        return;
+    }
+    vtor = ldl_le_p((uint8_t *)ivt + S32K3_IVT_BOOT_PTR_OFS);
+    if (vtor < flash_base || vtor >= flash_base + flash_size || (vtor & 0x7f)) {
+        return;
+    }
+    /* Read by the CPU reset handler, so setting it after realize is fine. */
+    armv7m->cpu->init_svtor = vtor;
+    armv7m->cpu->init_nsvtor = vtor;
+}
+
+/*
  * Additional Cortex-M7 core (CM7_1/CM7_2/CM7_3) - see S32K389_NUM_CORES
  * comment in the header. Each gets its own private ITCM/DTCM at the same
  * local addresses core 0 uses (0x0 / 0x2000_0000), overlaid on a
@@ -472,6 +504,30 @@ static void s32k389_init_siul2(S32K389State *s, ARMv7MState *armv7m)
     }
 }
 
+static void s32k389_init_user_io(S32K389State *s)
+{
+    DeviceState *dev = qdev_new(TYPE_S32K389_USER_IO);
+    unsigned i;
+
+    qdev_set_id(dev, g_strdup("board-io"), &error_fatal);
+    s->board_io = dev;
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal)) {
+        return;
+    }
+
+    qdev_connect_gpio_out_named(dev, "button-out", 0,
+                                qdev_get_gpio_in_named(s->siul2, "gpio-in",
+                                    S32K389_USER_BUTTON0_PAD));
+    qdev_connect_gpio_out_named(dev, "button-out", 1,
+                                qdev_get_gpio_in_named(s->siul2, "gpio-in",
+                                    S32K389_USER_BUTTON1_PAD));
+    for (i = 0; i < S32K389_USER_LEDS; i++) {
+        qdev_connect_gpio_out_named(s->siul2, "gpio-out",
+                                    S32K389_USER_LED0_PAD + i,
+                                    qdev_get_gpio_in_named(dev, "led-in", i));
+    }
+}
+
 static void s32k389_init_flash_ctrl(S32K389State *s, ARMv7MState *armv7m)
 {
     DeviceState *dev = qdev_new(TYPE_S32K389_FLASH);
@@ -584,6 +640,7 @@ static void s32k389_init_adc(S32K389State *s, ARMv7MState *armv7m) {
         DeviceState *dev = qdev_new(TYPE_S32K3_ADC);
         s->adc[i] = dev;
 
+        qdev_set_id(dev, g_strdup_printf("adc%u", i), &error_fatal);
         qdev_prop_set_uint32(dev, "adc-id", i);
 
         if (!s32k389_realize_sysbus_device(dev, armv7m, adc_bases[i],
@@ -912,6 +969,7 @@ static void s32k389_init(MachineState* machine) {
     }
  
     s32k389_init_siul2(s, &s->armv7m);
+    s32k389_init_user_io(s);
 
     // Initialize the FlexIO UART channels used for board-level loopback
     dev = qdev_new(TYPE_S32K3_FLEXIO_UART);
@@ -987,6 +1045,7 @@ static void s32k389_init(MachineState* machine) {
     // region (flash0-flash7), not just the first block, since firmware can
     // legitimately span multiple physical flash blocks.
     armv7m_load_kernel(s->armv7m.cpu, machine->kernel_filename, INT_CODE_FLASH0_BASE, FLASH_SIZE);
+    s32k3_apply_ivt_vtor(&s->armv7m, INT_CODE_FLASH0_BASE, FLASH_SIZE);
 
     // Cores 1-3 (CM7_1/CM7_2/CM7_3) - see S32K389_NUM_CORES comment in
     // the header. Each gets its own private ITCM/DTCM and its own
@@ -1001,6 +1060,9 @@ static void s32k389_init(MachineState* machine) {
     s32k389_init_extra_core(s, system_memory, &s->core3, &s->core3_mem,
                             &s->core3_itcm, &s->core3_dtcm,
                             &s->core3_dtcm_stack, "core3", 3);
+    s32k3_apply_ivt_vtor(&s->core1, INT_CODE_FLASH0_BASE, FLASH_SIZE);
+    s32k3_apply_ivt_vtor(&s->core2, INT_CODE_FLASH0_BASE, FLASH_SIZE);
+    s32k3_apply_ivt_vtor(&s->core3, INT_CODE_FLASH0_BASE, FLASH_SIZE);
 }
  
 static void s32k389_class_init(ObjectClass* oc, const void* data) {

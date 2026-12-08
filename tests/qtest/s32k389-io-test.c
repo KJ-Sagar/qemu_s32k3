@@ -7,6 +7,7 @@
 #include "qemu/osdep.h"
 #include "libqtest.h"
 #include "qemu/bitops.h"
+#include "hw/gpio/s32k389_user_io.h"
 #include "hw/ssi/s32k3_lpspi.h"
 #include "hw/char/s32k3_uart.h"
 
@@ -28,6 +29,7 @@
 #define SIUL2_PATH           "/machine/peripheral/siul2"
 #define UART_BASE            0x40334000
 #define LPSPI0_BASE          0x40358000
+#define USER_IO_PATH         "/machine/peripheral/board-io"
 
 static void test_siul2_gpio_data(void)
 {
@@ -75,6 +77,35 @@ static void test_siul2_external_irq(void)
     qtest_set_irq_in(qts, SIUL2_PATH, "gpio-in", 0, 0);
     g_assert_cmphex(qtest_readl(qts, SIUL2_DISR0), ==, BIT(0));
     g_assert_true(qtest_get_irq(qts, 53));
+
+    qtest_quit(qts);
+}
+
+static void test_user_buttons_and_leds(void)
+{
+    QTestState *qts = qtest_init("-machine s32k389");
+    unsigned i;
+
+    qtest_irq_intercept_out_named(qts, USER_IO_PATH, "led");
+    for (i = 0; i < S32K389_USER_BUTTONS; i++) {
+        uint32_t pad = S32K389_USER_BUTTON0_PAD + i;
+
+        qtest_writel(qts, SIUL2_MSCR0 + pad * 4, MSCR_IBE);
+        qtest_set_irq_in(qts, USER_IO_PATH, "button", i, 1);
+        g_assert_cmphex(qtest_readb(qts, SIUL2_BASE + 0x1500 +
+                                    (pad ^ 3)), ==, 1);
+    }
+
+    for (i = 0; i < S32K389_USER_LEDS; i++) {
+        uint32_t pad = S32K389_USER_LED0_PAD + i;
+        hwaddr gpdo = SIUL2_BASE + 0x1300 + (pad ^ 3);
+
+        qtest_writel(qts, SIUL2_MSCR0 + pad * 4, MSCR_OBE);
+        qtest_writeb(qts, gpdo, 1);
+        g_assert_true(qtest_get_irq(qts, i));
+        qtest_writeb(qts, gpdo, 0);
+        g_assert_false(qtest_get_irq(qts, i));
+    }
 
     qtest_quit(qts);
 }
@@ -150,6 +181,8 @@ int main(int argc, char **argv)
     g_test_init(&argc, &argv, NULL);
     qtest_add_func("s32k389/siul2/gpio-data", test_siul2_gpio_data);
     qtest_add_func("s32k389/siul2/external-irq", test_siul2_external_irq);
+    qtest_add_func("s32k389/user-io/buttons-leds",
+                   test_user_buttons_and_leds);
 #ifndef _WIN32
     qtest_add_func("s32k389/uart/serial", test_uart_serial);
     qtest_add_func("s32k389/lpspi/flash-transfer", test_lpspi_flash_transfer);

@@ -22,6 +22,9 @@
 #include "hw/ssi/s32k3_qspi.h"
 #include "hw/audio/s32k3_sai.h"
 #include "hw/arm/boot.h"
+#include "hw/core/loader.h"
+#include "target/arm/cpu.h"
+#include "qemu/bswap.h"
 #include "hw/arm/machines-qom.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/core/qdev-clock.h"
@@ -352,6 +355,34 @@ static void s32k388_init_edma(S32K388State *s, ARMv7MState *armv7m)
     }
 }
 
+/*
+ * The S32K3 boot ROM locates the application through the IVT header at the
+ * start of code flash: tag 0x5AA55AA5 at +0x00 and the application boot
+ * (vector table) address at +0x0C.  Honour it so images whose vector table
+ * is not at the default 0x402000 (e.g. 0x400100) boot correctly; otherwise
+ * keep the compile-time default.
+ */
+#define S32K3_IVT_TAG          0x5AA55AA5u
+#define S32K3_IVT_BOOT_PTR_OFS 0x0C
+
+static void s32k3_apply_ivt_vtor(ARMv7MState *armv7m, hwaddr flash_base,
+                                 hwaddr flash_size)
+{
+    uint32_t *ivt = rom_ptr(flash_base, 16);
+    uint32_t vtor;
+
+    if (!ivt || ldl_le_p(&ivt[0]) != S32K3_IVT_TAG) {
+        return;
+    }
+    vtor = ldl_le_p((uint8_t *)ivt + S32K3_IVT_BOOT_PTR_OFS);
+    if (vtor < flash_base || vtor >= flash_base + flash_size || (vtor & 0x7f)) {
+        return;
+    }
+    /* Read by the CPU reset handler, so setting it after realize is fine. */
+    armv7m->cpu->init_svtor = vtor;
+    armv7m->cpu->init_nsvtor = vtor;
+}
+
 static void s32k388_init_gmac(S32K388State *s, MachineState *machine)
 {
     static const hwaddr gmac_bases[S32K388_GMAC_COUNT] = {
@@ -601,6 +632,7 @@ static void s32k388_init(MachineState* machine) {
 
     // Load firmware
     armv7m_load_kernel(s->armv7m.cpu, machine->kernel_filename, INT_CODE_FLASH0_BASE, INT_CODE_FLASH0_SIZE);
+    s32k3_apply_ivt_vtor(&s->armv7m, INT_CODE_FLASH0_BASE, INT_CODE_FLASH0_SIZE);
 }
 
 static void s32k388_class_init(ObjectClass* oc, const void* data) {

@@ -53,8 +53,8 @@ static void s32k3_adc_update_irq(S32K3ADCState *s)
 }
 
 /* Software-triggered normal conversion sweep (MCR[NSTART] rising edge).
- * Converts every channel enabled in NCMR0/1/2 to the fixed mid-scale
- * sample (no real analog input model - see file header), posts VALID on
+ * Converts every channel enabled in NCMR0/1/2 to a sample (no real analog
+ * input model - see file header), posts VALID on
  * each converted channel's data register, sets the per-group
  * CEOCFR/end-of-conversion flags, and the top-level ECH/EOC interrupt
  * status. Runs to completion synchronously - no conversion-time delay. */
@@ -85,7 +85,15 @@ static void s32k3_adc_do_conversion(S32K3ADCState *s)
     }
     for (int ch = 0; ch < S32K3_ADC_NUM_EXTERNAL; ch++) {
         if (ncmr2 & BIT(ch)) {
-            s32k3_adc_set_reg(s, S32K3_ADC_ECDR(ch), cdr_val);
+            uint32_t sample = S32K3_ADC_FIXED_SAMPLE;
+
+            if (ch == 0) {
+                sample = s->pot0_sample & S32K3_ADC_CDR_CDATA_MASK;
+            } else if (ch == 1) {
+                sample = s->pot1_sample & S32K3_ADC_CDR_CDATA_MASK;
+            }
+            s32k3_adc_set_reg(s, S32K3_ADC_ECDR(ch),
+                              S32K3_ADC_CDR_VALID | sample);
             ceocfr2 |= BIT(ch);
             any = true;
         }
@@ -283,6 +291,10 @@ static void s32k3_adc_realize(DeviceState *dev, Error **errp)
 
 static const Property s32k3_adc_properties[] = {
     DEFINE_PROP_UINT32("adc-id", S32K3ADCState, instance_id, 0),
+    DEFINE_PROP_UINT32("pot0-sample", S32K3ADCState, pot0_sample,
+                       S32K3_ADC_FIXED_SAMPLE),
+    DEFINE_PROP_UINT32("pot1-sample", S32K3ADCState, pot1_sample,
+                       S32K3_ADC_FIXED_SAMPLE),
 };
 
 static void s32k3_adc_class_init(ObjectClass *klass, const void *data)
