@@ -236,6 +236,12 @@ qtests_stm32l4x5 = \
 qtests_arm = \
   (config_all_devices.has_key('CONFIG_MPS2') ? ['sse-timer-test'] : []) + \
   (config_all_devices.has_key('CONFIG_S32K388') ? ['s32k388-board-test'] : []) + \
+  (config_all_devices.has_key('CONFIG_S32K388') ? ['s32k388-io-test'] : []) + \
+  (config_all_devices.has_key('CONFIG_S32K388') ? ['s32k388-validation-test'] : []) + \
+  (config_all_devices.has_key('CONFIG_S32K388') ? ['s32k388-gmac-test'] : []) + \
+  (config_all_devices.has_key('CONFIG_S32K388') ? ['s32k388-sysregs-test'] : []) + \
+  (config_all_devices.has_key('CONFIG_S32K388') ? ['s32k388-boot-header-test'] : []) + \
+  (config_all_devices.has_key('CONFIG_S32K389') ? ['s32k389-boot-header-test'] : []) + \
   (config_all_devices.has_key('CONFIG_S32K389') ? ['s32k389-gmac-test'] : []) + \
   (config_all_devices.has_key('CONFIG_S32K389') ? ['s32k389-io-test'] : []) + \
   (config_all_devices.has_key('CONFIG_S32K389') ? ['s32k389-validation-test'] : []) + \

@@ -66,6 +66,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(S32K388State, S32K388)
 #define S32K3_PERIPH_BASE           0x40000000
 
 // Early boot support stubs used by NXP RTD initialization
+#define S32K3_SIUL2_BASE            0x40290000
+#define S32K3_SIUL2_IRQ0            53
 #define S32K3_MSCM_BASE             0x40260000
 #define S32K3_MSCM_SIZE             0x4000
 #define S32K3_RTC_BASE              0x40288000
@@ -207,15 +209,10 @@ OBJECT_DECLARE_SIMPLE_TYPE(S32K388State, S32K388)
 #define S32K3_SAI0_IRQ 174
 #define S32K3_SAI1_IRQ 175
 
-// Boot state
-#define S32K3_MC_ME_BASE        0x402D0000
-#define S32K3_MC_ME_SIZE        0x20000
-#define S32K3_BOOT_STATUS_BASE   0x402DC000
-#define S32K3_BOOT_STATUS_SIZE   0x1000
-#define S32K3_BOOT_STATUS_GS     0x310
-#define S32K3_BOOT_STATUS_PCS    0x510
-#define S32K3_BOOT_STATUS_CTL_STAT 0x504
-#define S32K3_BOOT_STATUS_CLOCK_READY BIT(24)
+// FIRC (0x402D0000), FXOSC (0x402D4000) and MC_CGM (0x402D8000): generic stub only.
+// The real MC_ME is at 0x402DC000 and is part of s32k3-sysregs.
+#define S32K3_CLKGEN_STUB_BASE   0x402D0000
+#define S32K3_CLKGEN_STUB_SIZE   0xC000
 
 typedef struct S32K388State {
   MachineState parent_obj;
@@ -254,14 +251,12 @@ typedef struct S32K388State {
   MemoryRegion sram1;
   MemoryRegion sram2;
 
-  MemoryRegion boot_status;
-  MemoryRegion mc_me;
-  MemoryRegion mscm;
-  MemoryRegion rtc;
-  MemoryRegion mc_rgm;
-  MemoryRegion dcm;
-  MemoryRegion sxosc;
-  uint32_t mc_me_regs[S32K3_MC_ME_SIZE / sizeof(uint32_t)];
+  MemoryRegion clkgen_stub;
+  uint32_t clkgen_regs[S32K3_CLKGEN_STUB_SIZE / sizeof(uint32_t)];
+  DeviceState *mscm_dev;
+  DeviceState *rgm_dev;
+  DeviceState *siul2;
+  DeviceState *flash_ctrl;
 } S32K388State;
 
 #endif

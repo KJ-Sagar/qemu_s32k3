@@ -4,6 +4,9 @@ config S32K3_CRC
 config S32K389_FLASH
     bool
 
+config S32K3_SYSREGS
+    bool
+
 config APPLESMC
     bool
     depends on ISA_BUS

@@ -9,7 +9,9 @@
 
 #include "qemu/osdep.h"
 #include "hw/gpio/s32k3_siul2.h"
+#include "qapi/error.h"
 #include "hw/core/irq.h"
+#include "hw/core/qdev-properties.h"
 #include "hw/core/resettable.h"
 #include "qemu/log.h"
 #include "qemu/module.h"
@@ -55,6 +57,7 @@ struct S32K3SIUL2State {
     uint32_t ireer;
     uint32_t ifeer;
     uint32_t ifer;
+    uint32_t num_pins;      /* 232 on S32K388, 324 on S32K389 */
 };
 
 /*
@@ -99,6 +102,17 @@ static bool s32k3_siul2_pin_value(S32K3SIUL2State *s, unsigned pin)
     return s->gpio_in[pin];
 }
 
+/*
+ * Pads absent from both chips' IOMUX tables (S32K388_IOMUX/S32K389_IOMUX
+ * workbooks): GPIO indices 24, 25, 38, 39 and 141.  Pads at or above the
+ * "num-pins" property do not exist on the selected chip.
+ */
+static bool s32k3_siul2_pad_present(const S32K3SIUL2State *s, unsigned pin)
+{
+    return pin < s->num_pins && pin != 24 && pin != 25 &&
+           pin != 38 && pin != 39 && pin != 141;
+}
+
 static void s32k3_siul2_update_irq(S32K3SIUL2State *s)
 {
     unsigned group;
@@ -117,7 +131,7 @@ static void s32k3_siul2_gpio_set(void *opaque, int pin, int level)
     bool old_level, new_level;
     unsigned eirq, mode;
 
-    if (pin < 0 || pin >= S32K3_SIUL2_NUM_PINS) {
+    if (pin < 0 || !s32k3_siul2_pad_present(s, pin)) {
         return;
     }
 
@@ -199,7 +213,7 @@ static void s32k3_siul2_set_output_port(S32K3SIUL2State *s, unsigned port,
             continue;
         }
         pin = port * 16 + (15 - bit);
-        if (pin >= S32K3_SIUL2_NUM_PINS) {
+        if (!s32k3_siul2_pad_present(s, pin)) {
             continue;
         }
         s->gpio_out_value[pin] = !!(value & BIT(bit));
@@ -207,7 +221,8 @@ static void s32k3_siul2_set_output_port(S32K3SIUL2State *s, unsigned port,
     }
 }
 
-static bool s32k3_siul2_gpio_offset_to_pin(hwaddr offset, hwaddr base,
+static bool s32k3_siul2_gpio_offset_to_pin(const S32K3SIUL2State *s,
+                                          hwaddr offset, hwaddr base,
                                           unsigned *pin)
 {
     unsigned index;
@@ -217,8 +232,7 @@ static bool s32k3_siul2_gpio_offset_to_pin(hwaddr offset, hwaddr base,
     }
     index = offset - base;
     *pin = index ^ 3;
-    return *pin < S32K3_SIUL2_NUM_PINS &&
-           *pin != 38 && *pin != 39 && *pin != 141;
+    return s32k3_siul2_pad_present(s, *pin);
 }
 
 static bool s32k3_siul2_pgpdo_offset(hwaddr offset, unsigned *port,
@@ -250,7 +264,7 @@ static uint64_t s32k3_siul2_read(void *opaque, hwaddr offset, unsigned size)
     unsigned i;
 
     if (offset >= SIUL2_MSCR_BASE &&
-        offset < SIUL2_MSCR_BASE + S32K3_SIUL2_NUM_PINS * 4 &&
+        offset < SIUL2_MSCR_BASE + s->num_pins * 4 &&
         size == 4 && !(offset & 3)) {
         return s->mscr[(offset - SIUL2_MSCR_BASE) / 4];
     }
@@ -314,10 +328,10 @@ static uint64_t s32k3_siul2_read(void *opaque, hwaddr offset, unsigned size)
         } else if (s32k3_siul2_pgpdi_offset(byte_offset, &port, &lane)) {
             uint16_t port_value = s32k3_siul2_get_parallel(s, port);
             value |= ((port_value >> (lane * 8)) & 0xff) << (i * 8);
-        } else if (s32k3_siul2_gpio_offset_to_pin(byte_offset,
+        } else if (s32k3_siul2_gpio_offset_to_pin(s, byte_offset,
                                                  SIUL2_GPDO_BASE, &pin)) {
             value |= s->gpio_out_value[pin] << (i * 8);
-        } else if (s32k3_siul2_gpio_offset_to_pin(byte_offset,
+        } else if (s32k3_siul2_gpio_offset_to_pin(s, byte_offset,
                                                  SIUL2_GPDI_BASE, &pin)) {
             value |= (s32k3_siul2_gpio_input(s, pin) &&
                       s32k3_siul2_pin_value(s, pin)) << (i * 8);
@@ -333,9 +347,14 @@ static void s32k3_siul2_write(void *opaque, hwaddr offset, uint64_t value,
     unsigned pin, i;
 
     if (offset >= SIUL2_MSCR_BASE &&
-        offset < SIUL2_MSCR_BASE + S32K3_SIUL2_NUM_PINS * 4 &&
+        offset < SIUL2_MSCR_BASE + s->num_pins * 4 &&
         size == 4 && !(offset & 3)) {
         pin = (offset - SIUL2_MSCR_BASE) / 4;
+        if (!s32k3_siul2_pad_present(s, pin)) {
+            qemu_log_mask(LOG_GUEST_ERROR,
+                          "s32k3.siul2: MSCR write to absent pad %u\n", pin);
+            return;
+        }
         s->mscr[pin] = value & (MSCR_SSS_MASK | MSCR_IBE | MSCR_OBE |
                                 BIT(17) | BIT(16) | BIT(14) | BIT(13) |
                                 BIT(11));
@@ -412,7 +431,7 @@ static void s32k3_siul2_write(void *opaque, hwaddr offset, uint64_t value,
             port_value = (port_value & ~lane_mask) |
                          ((uint16_t)byte << (lane * 8));
             s32k3_siul2_set_output_port(s, port, port_value, lane_mask);
-        } else if (s32k3_siul2_gpio_offset_to_pin(byte_offset,
+        } else if (s32k3_siul2_gpio_offset_to_pin(s, byte_offset,
                                                  SIUL2_GPDO_BASE, &pin)) {
             if (byte & 1) {
                 s->gpio_out_value[pin] = 1;
@@ -455,9 +474,20 @@ static void s32k3_siul2_reset_hold(Object *obj, ResetType type)
     s32k3_siul2_update_irq(s);
 }
 
+static const Property s32k3_siul2_props[] = {
+    DEFINE_PROP_UINT32("num-pins", S32K3SIUL2State, num_pins,
+                       S32K3_SIUL2_NUM_PINS),
+};
+
 static void s32k3_siul2_realize(DeviceState *dev, Error **errp)
 {
     S32K3SIUL2State *s = S32K3_SIUL2(dev);
+
+    if (s->num_pins == 0 || s->num_pins > S32K3_SIUL2_NUM_PINS) {
+        error_setg(errp, "s32k3-siul2: num-pins must be 1..%d",
+                   S32K3_SIUL2_NUM_PINS);
+        return;
+    }
 
     qdev_init_gpio_in_named(dev, s32k3_siul2_gpio_set, "gpio-in",
                             S32K3_SIUL2_NUM_PINS);
@@ -485,6 +515,7 @@ static void s32k3_siul2_class_init(ObjectClass *oc, const void *data)
     ResettableClass *rc = RESETTABLE_CLASS(oc);
 
     dc->realize = s32k3_siul2_realize;
+    device_class_set_props(dc, s32k3_siul2_props);
     dc->desc = "S32K3 SIUL2 GPIO and external interrupt controller";
     rc->phases.hold = s32k3_siul2_reset_hold;
 }

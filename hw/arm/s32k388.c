@@ -16,6 +16,9 @@
 #include "hw/i2c/s32k3_lpi2c.h"
 #include "hw/watchdog/s32k3_swt.h"
 #include "hw/misc/s32k3_crc.h"
+#include "hw/misc/s32k3_sysregs.h"
+#include "hw/gpio/s32k3_siul2.h"
+#include "hw/misc/s32k389_flash.h"
 #include "hw/adc/s32k3_adc.h"
 #include "hw/timer/s32k3_emios.h"
 #include "hw/dma/s32k3_edma.h"
@@ -27,6 +30,7 @@
 #include "qemu/bswap.h"
 #include "hw/arm/machines-qom.h"
 #include "hw/core/qdev-properties.h"
+#include "monitor/qdev.h"
 #include "hw/core/qdev-clock.h"
 #include "hw/core/clock.h"
 #include "hw/misc/unimp.h"
@@ -41,86 +45,52 @@ static void (*const s32k388_swt_trigger_link_anchor)(uint32_t, Error **)
     __attribute__((used)) =
     s32k3_swt_trigger;
 
-static uint64_t s32k388_boot_status_read(void *opaque, hwaddr offset, unsigned size) {
-    switch (offset) {
-    case S32K3_BOOT_STATUS_GS:
-        return S32K3_BOOT_STATUS_CLOCK_READY;
-    case S32K3_BOOT_STATUS_CTL_STAT:
-        return 0;
-    case S32K3_BOOT_STATUS_PCS:
-        return UINT32_MAX;
-    default:
-        return UINT32_MAX;
-    }
-}
-
-static void s32k388_boot_status_write(void *opaque, hwaddr offset, uint64_t value, unsigned size) {
-    if (size == 4 && offset + size <= S32K3_BOOT_STATUS_SIZE) {
-        return;
-    }
-
-    qemu_log_mask(LOG_GUEST_ERROR,
-                  "s32k388.boot-status: invalid write "
-                  "(size %u, offset 0x%" HWADDR_PRIx ", value 0x%" PRIx64 ")\n",
-                  size, offset, value);
-}
-
-static const MemoryRegionOps s32k388_boot_status_ops = {
-    .read = s32k388_boot_status_read,
-    .write = s32k388_boot_status_write,
-    .endianness = DEVICE_NATIVE_ENDIAN,
-    .impl.min_access_size = 1,
-    .impl.max_access_size = 4,
-    .valid.min_access_size = 1,
-    .valid.max_access_size = 4,
-};
-
-static bool s32k388_mc_me_is_cofb_status(hwaddr offset)
+/*
+ * Generic stub for the FIRC (0x402D0000), FXOSC (0x402D4000) and MC_CGM
+ * (0x402D8000) ranges.  This is NOT a model of those clock modules: a plain
+ * read/write array so clock-setup code does not fault, with the status
+ * window firmware polls reading as all-ones.  The real MC_ME lives at
+ * 0x402DC000 (RM 46.7.1) and is modelled by s32k3-sysregs.
+ */
+static bool s32k388_clkgen_is_status(hwaddr offset)
 {
-    if (offset >= 0x110 && offset < 0x120) {
-        return true;
-    }
-
-    return offset >= 0x10000 && ((offset & 0xf) == 0x4);
+    return offset >= 0x110 && offset < 0x120;
 }
 
-static uint64_t s32k388_mc_me_read(void *opaque, hwaddr offset, unsigned size)
+static uint64_t s32k388_clkgen_read(void *opaque, hwaddr offset, unsigned size)
 {
     S32K388State *s = opaque;
 
-    if (size != 4 || offset + size > S32K3_MC_ME_SIZE) {
+    if (size != 4 || offset + size > S32K3_CLKGEN_STUB_SIZE) {
         qemu_log_mask(LOG_GUEST_ERROR,
-                      "s32k388.mc_me: invalid read size %u "
+                      "s32k388.clkgen_stub: invalid read size %u "
                       "@0x%" HWADDR_PRIx "\n", size, offset);
         return 0;
     }
-
-    if (s32k388_mc_me_is_cofb_status(offset)) {
+    if (s32k388_clkgen_is_status(offset)) {
         return UINT32_MAX;
     }
-
-    return s->mc_me_regs[offset >> 2];
+    return s->clkgen_regs[offset >> 2];
 }
 
-static void s32k388_mc_me_write(void *opaque, hwaddr offset,
-                                uint64_t value, unsigned size)
+static void s32k388_clkgen_write(void *opaque, hwaddr offset,
+                                 uint64_t value, unsigned size)
 {
     S32K388State *s = opaque;
 
-    if (size != 4 || offset + size > S32K3_MC_ME_SIZE) {
+    if (size != 4 || offset + size > S32K3_CLKGEN_STUB_SIZE) {
         qemu_log_mask(LOG_GUEST_ERROR,
-                      "s32k388.mc_me: invalid write size %u "
+                      "s32k388.clkgen_stub: invalid write size %u "
                       "@0x%" HWADDR_PRIx ", value 0x%" PRIx64 "\n",
                       size, offset, value);
         return;
     }
-
-    s->mc_me_regs[offset >> 2] = value;
+    s->clkgen_regs[offset >> 2] = value;
 }
 
-static const MemoryRegionOps s32k388_mc_me_ops = {
-    .read = s32k388_mc_me_read,
-    .write = s32k388_mc_me_write,
+static const MemoryRegionOps s32k388_clkgen_ops = {
+    .read = s32k388_clkgen_read,
+    .write = s32k388_clkgen_write,
     .endianness = DEVICE_LITTLE_ENDIAN,
     .impl.min_access_size = 4,
     .impl.max_access_size = 4,
@@ -128,34 +98,47 @@ static const MemoryRegionOps s32k388_mc_me_ops = {
     .valid.max_access_size = 4,
 };
 
-static uint64_t s32k388_zero_read(void *opaque, hwaddr offset, unsigned size)
+/* Instantiate one s32k3-sysregs block (MSCM/MC_RGM/DCM/RTC/SXOSC/MC_ME/...). */
+static DeviceState *s32k388_new_sysregs(unsigned module, hwaddr base,
+                                        DeviceState *rgm, uint32_t cpxcfg2)
 {
-    return 0;
+    DeviceState *dev = qdev_new(TYPE_S32K3_SYSREGS);
+
+    qdev_prop_set_uint32(dev, "module", module);
+    qdev_prop_set_uint32(dev, "cpxcfg2", cpxcfg2);
+    if (rgm) {
+        object_property_set_link(OBJECT(dev), "rgm", OBJECT(rgm),
+                                 &error_abort);
+    }
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
+    sysbus_mmio_map_overlap(SYS_BUS_DEVICE(dev), 0, base, 1);
+    return dev;
 }
 
-static void s32k388_zero_write(void *opaque, hwaddr offset,
-                               uint64_t value, unsigned size)
+static void s32k388_init_system_blocks(S32K388State *s, ARMv7MState *armv7m)
 {
-}
+    DeviceState *rgm, *rtc;
 
-static const MemoryRegionOps s32k388_zero_ops = {
-    .read = s32k388_zero_read,
-    .write = s32k388_zero_write,
-    .endianness = DEVICE_LITTLE_ENDIAN,
-    .impl.min_access_size = 1,
-    .impl.max_access_size = 4,
-    .valid.min_access_size = 1,
-    .valid.max_access_size = 4,
-};
+    /* MSCM CPxCFG2: DTCMSZ=9 (128 KB), ITCMSZ=8 (64 KB) */
+    s->mscm_dev = s32k388_new_sysregs(S32K3_SYSREGS_MSCM, S32K3_MSCM_BASE,
+                                      NULL, 0x09080000);
+    rgm = s32k388_new_sysregs(S32K3_SYSREGS_MC_RGM, S32K3_MC_RGM_BASE,
+                              NULL, 0);
+    s->rgm_dev = rgm;
+    s32k388_new_sysregs(S32K3_SYSREGS_DCM, S32K3_DCM_BASE, NULL, 0);
+    s32k388_new_sysregs(S32K3_SYSREGS_SXOSC, S32K3_SXOSC_BASE, NULL, 0);
+    s32k388_new_sysregs(S32K3_SYSREGS_MC_ME, S32K3_MC_ME_BASE_ADDR, rgm, 0);
+    s32k388_new_sysregs(S32K3_SYSREGS_CONFIG_GPR, S32K3_CONFIG_GPR_BASE_ADDR,
+                        NULL, 0);
+    rtc = s32k388_new_sysregs(S32K3_SYSREGS_RTC, S32K3_RTC_BASE, NULL, 0);
+    sysbus_connect_irq(SYS_BUS_DEVICE(rtc), 0,
+                       qdev_get_gpio_in(DEVICE(armv7m), S32K3_RTC_IRQ));
 
-static void s32k388_add_zero_stub(MemoryRegion *system_memory,
-                                  MemoryRegion *mr,
-                                  const char *name,
-                                  hwaddr base,
-                                  hwaddr size)
-{
-    memory_region_init_io(mr, NULL, &s32k388_zero_ops, NULL, name, size);
-    memory_region_add_subregion_overlap(system_memory, base, mr, 1);
+    memory_region_init_io(&s->clkgen_stub, NULL, &s32k388_clkgen_ops, s,
+                          "s32k388.clkgen_stub", S32K3_CLKGEN_STUB_SIZE);
+    memory_region_add_subregion_overlap(get_system_memory(),
+                                        S32K3_CLKGEN_STUB_BASE,
+                                        &s->clkgen_stub, 1);
 }
 
 static bool s32k388_realize_sysbus_device(DeviceState *dev,
@@ -177,6 +160,46 @@ static bool s32k388_realize_sysbus_device(DeviceState *dev,
     }
 
     return true;
+}
+
+static void s32k388_init_siul2(S32K388State *s, ARMv7MState *armv7m)
+{
+    DeviceState *dev = qdev_new(TYPE_S32K3_SIUL2);
+    unsigned i;
+
+    qdev_set_id(dev, g_strdup("siul2"), &error_fatal);
+    /* S32K388_IOMUX workbook: GPIO indices 0..236 exist (232 pads). */
+    qdev_prop_set_uint32(dev, "num-pins", 237);
+    s->siul2 = dev;
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
+    sysbus_mmio_map_overlap(SYS_BUS_DEVICE(dev), 0, S32K3_SIUL2_BASE, 1);
+    /* SIUL IRQ0..3 are NVIC 53..56 on S32K388 (interrupt map workbook). */
+    for (i = 0; i < S32K3_SIUL2_NUM_IRQS; i++) {
+        sysbus_connect_irq(SYS_BUS_DEVICE(dev), i,
+                           qdev_get_gpio_in(DEVICE(armv7m),
+                                            S32K3_SIUL2_IRQ0 + i));
+    }
+}
+
+/*
+ * S32K388 has a single program-flash controller (PFC0 at 0x40268000/
+ * 0x4026C000) and ERM0; PFC1 (0x40068000) is Reserved, so it is left
+ * unmapped.  The model is shared with S32K389.
+ */
+static void s32k388_init_flash_ctrl(S32K388State *s, ARMv7MState *armv7m)
+{
+    DeviceState *dev = qdev_new(TYPE_S32K389_FLASH);
+
+    qdev_set_id(dev, g_strdup("flash"), &error_fatal);
+    s->flash_ctrl = dev;
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
+    sysbus_mmio_map_overlap(SYS_BUS_DEVICE(dev), 0, S32K389_PFC0_BASE, 1);
+    sysbus_mmio_map_overlap(SYS_BUS_DEVICE(dev), 2, S32K389_PFC0_ALT_BASE, 1);
+    sysbus_mmio_map_overlap(SYS_BUS_DEVICE(dev), 4, S32K389_ERM0_BASE, 1);
+    sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0,
+                       qdev_get_gpio_in(DEVICE(armv7m), S32K389_ERM_SINGLE_IRQ));
+    sysbus_connect_irq(SYS_BUS_DEVICE(dev), 1,
+                       qdev_get_gpio_in(DEVICE(armv7m), S32K389_ERM_MULTI_IRQ));
 }
 
 static void s32k388_init_flexcan(S32K388State *s, ARMv7MState *armv7m) {
@@ -610,22 +633,9 @@ static void s32k388_init(MachineState* machine) {
     s32k388_init_qspi(s, &s->armv7m);
     s32k388_init_sai(s, &s->armv7m);
 
-    s32k388_add_zero_stub(system_memory, &s->mscm, "s32k388.mscm",
-                          S32K3_MSCM_BASE, S32K3_MSCM_SIZE);
-    s32k388_add_zero_stub(system_memory, &s->rtc, "s32k388.rtc",
-                          S32K3_RTC_BASE, S32K3_RTC_SIZE);
-    s32k388_add_zero_stub(system_memory, &s->mc_rgm, "s32k388.mc_rgm",
-                          S32K3_MC_RGM_BASE, S32K3_MC_RGM_SIZE);
-    s32k388_add_zero_stub(system_memory, &s->dcm, "s32k388.dcm",
-                          S32K3_DCM_BASE, S32K3_DCM_SIZE);
-    s32k388_add_zero_stub(system_memory, &s->sxosc, "s32k388.sxosc",
-                          S32K3_SXOSC_BASE, S32K3_SXOSC_SIZE);
-    memory_region_init_io(&s->mc_me, NULL, &s32k388_mc_me_ops, s,
-                          "s32k388.mc_me", S32K3_MC_ME_SIZE);
-    memory_region_add_subregion_overlap(system_memory, S32K3_MC_ME_BASE,
-                                        &s->mc_me, 1);
-    memory_region_init_io(&s->boot_status, NULL, &s32k388_boot_status_ops, s, "s32k388.boot-status", S32K3_BOOT_STATUS_SIZE);
-    memory_region_add_subregion_overlap(system_memory, S32K3_BOOT_STATUS_BASE, &s->boot_status, 2);
+    s32k388_init_siul2(s, &s->armv7m);
+    s32k388_init_flash_ctrl(s, &s->armv7m);
+    s32k388_init_system_blocks(s, &s->armv7m);
 
     // Enabling semihosting for guest BKPT operations
     qemu_semihosting_enable();

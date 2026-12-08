@@ -730,6 +730,9 @@ config S32K388
     depends on TCG && ARM
     select ARM_V7M
     select S32K3_UART
+    select S32K3_SIUL2
+    select S32K3_SYSREGS
+    select S32K389_FLASH
     select S32K3_FLEXCAN
     select S32K3_LPSPI
     select S32K3_LPI2C
@@ -741,6 +744,7 @@ config S32K388
     select NPCM_GMAC
     select S32K3_QSPI
     select S32K3_SAI
+    select SSI_M25P80
 
 config S32K389
     bool
