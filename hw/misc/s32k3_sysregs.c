@@ -59,6 +59,7 @@ static const S32K3SysRegsTable s32k3_tables[S32K3_SYSREGS_NUM_MODULES] = {
     [S32K3_SYSREGS_SXOSC]      = TABLE(sxosc, "sxosc"),
     [S32K3_SYSREGS_MC_ME]      = TABLE(mc_me, "mc_me"),
     [S32K3_SYSREGS_CONFIG_GPR] = TABLE(config_gpr, "config_gpr"),
+    [S32K3_SYSREGS_STCU2]      = TABLE(stcu2, "stcu2"),
 };
 
 /* MSCM */
@@ -498,6 +499,108 @@ static unsigned mscm_this_core(void)
     return current_cpu ? (current_cpu->cpu_index & 3) : 0;
 }
 
+/* ---- STCU2 ------------------------------------------------------------ */
+
+#define STCU_RUNSW        0x04
+#define STCU_SKC          0x08
+#define STCU_CFG          0x0c
+#define STCU_ERR_STAT     0x24
+#define STCU_LBSSW0       0x4c
+#define STCU_LBESW0       0x5c
+#define STCU_MBSSW0       0x10c
+#define STCU_MBESW0       0x14c
+#define STCU_KEY1         0x753f924eu
+#define STCU_KEY2         0x8ac06db1u
+#define STCU_CFG_WRP      BIT(8)
+#define STCU_CFG_PTR(c)   (((c) >> 21) & 0x3ff)
+#define STCU_RUNSW_RUN    BIT(0)
+#define STCU_RUNSW_MASK   (BIT(9) | BIT(8) | BIT(0))
+#define STCU_ERR_INVPSW   BIT(16)
+#define STCU_ERR_ONLINE   (BIT(20) | BIT(19) | BIT(17) | BIT(16))
+#define STCU_ERR_SW_MASK  (BIT(9) | BIT(8))        /* UFSF, RFSF */
+#define STCU_PTR_NIL      0x3ff
+#define STCU_PTR_MBIST0   0x80
+#define STCU_NUM_MBIST    19
+
+/*
+ * Register-level model.  The LBIST/MBIST engines are NOT emulated: a run
+ * with a valid first pointer completes immediately, reports PASS for that
+ * BIST and does not perform the functional reset the RM describes.  An
+ * out-of-range pointer sets ERR_STAT[INVPSW] as documented.
+ */
+static void stcu_run(S32K3SysRegsState *s)
+{
+    uint32_t ptr = STCU_CFG_PTR(s->regs[STCU_CFG >> 2]);
+
+    s->regs[STCU_ERR_STAT >> 2] &= ~STCU_ERR_ONLINE;
+    s->regs[STCU_LBSSW0 >> 2] = s->regs[STCU_LBESW0 >> 2] = 0;
+    s->regs[STCU_MBSSW0 >> 2] = s->regs[STCU_MBESW0 >> 2] = 0;
+
+    if (ptr == 0) {
+        s->regs[STCU_LBSSW0 >> 2] = s->regs[STCU_LBESW0 >> 2] = 1;
+    } else if (ptr >= STCU_PTR_MBIST0 &&
+               ptr < STCU_PTR_MBIST0 + STCU_NUM_MBIST) {
+        s->regs[STCU_MBSSW0 >> 2] = s->regs[STCU_MBESW0 >> 2] =
+            BIT(ptr - STCU_PTR_MBIST0);
+    } else if (ptr != STCU_PTR_NIL) {
+        s->regs[STCU_ERR_STAT >> 2] |= STCU_ERR_INVPSW;
+    }
+    /* RUNSW self-clears and the key lock re-arms at the end of the run. */
+    s->regs[STCU_RUNSW >> 2] &= ~STCU_RUNSW_RUN;
+    s->stcu_unlock = 0;
+}
+
+static void stcu_write(S32K3SysRegsState *s, hwaddr off, uint32_t v,
+                       uint32_t bytemask)
+{
+    uint32_t *r = &s->regs[off >> 2];
+    bool wrp = s->regs[STCU_CFG >> 2] & STCU_CFG_WRP;
+
+    if (off == STCU_SKC) {
+        if (bytemask != 0xffffffffu) {
+            s->stcu_unlock = 0;          /* byte writes are not allowed */
+        } else if (v == STCU_KEY1) {
+            s->stcu_unlock = 1;
+        } else if (v == STCU_KEY2 && s->stcu_unlock == 1) {
+            s->stcu_unlock = 2;
+        } else {
+            s->stcu_unlock = 0;
+        }
+        return;
+    }
+    if (s->stcu_unlock != 2) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+                      "s32k3.stcu2: write to 0x%" HWADDR_PRIx
+                      " ignored, SKC key sequence not applied\n", off);
+        return;
+    }
+    if (off == STCU_CFG) {
+        uint32_t m = wrp ? STCU_CFG_WRP : 0xffffffffu;
+
+        *r = (*r & ~(m & bytemask)) | (v & m & bytemask);
+        return;
+    }
+    if (wrp) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+                      "s32k3.stcu2: write to 0x%" HWADDR_PRIx
+                      " ignored, CFG.WRP=1\n", off);
+        return;
+    }
+    if (off == STCU_RUNSW) {
+        *r = (*r & ~bytemask) | (v & bytemask & STCU_RUNSW_MASK);
+        if (*r & STCU_RUNSW_RUN) {
+            stcu_run(s);
+        }
+        return;
+    }
+    if (off == STCU_ERR_STAT) {
+        *r = (*r & ~(STCU_ERR_SW_MASK & bytemask)) |
+             (v & bytemask & STCU_ERR_SW_MASK);
+        return;
+    }
+    *r = (*r & ~bytemask) | (v & bytemask);
+}
+
 /* ---- generic 32-bit register access ---------------------------------- */
 
 static uint32_t sysregs_read32(S32K3SysRegsState *s, hwaddr off)
@@ -535,6 +638,8 @@ static uint32_t sysregs_read32(S32K3SysRegsState *s, hwaddr off)
         break;
     case S32K3_SYSREGS_RTC:
         return rtc_read(s, off);
+    case S32K3_SYSREGS_STCU2:
+        return off == STCU_SKC ? 0 : *r;
     default:
         break;
     }
@@ -553,6 +658,10 @@ static void sysregs_write32(S32K3SysRegsState *s, hwaddr off, uint32_t v,
                       "\n", s32k3_tables[s->module].name, off);
         return;
     }
+    if (s->module == S32K3_SYSREGS_STCU2 && off == STCU_SKC) {
+        stcu_write(s, off, v, bytemask);
+        return;
+    }
     if (!info->wmask) {
         qemu_log_mask(LOG_GUEST_ERROR,
                       "s32k3.%s: write to read-only %s (0x%" HWADDR_PRIx ")\n",
@@ -561,6 +670,9 @@ static void sysregs_write32(S32K3SysRegsState *s, hwaddr off, uint32_t v,
     }
 
     switch (s->module) {
+    case S32K3_SYSREGS_STCU2:
+        stcu_write(s, off, v, bytemask);
+        return;
     case S32K3_SYSREGS_MC_RGM:
         if (off == RGM_DES || off == RGM_FES) {
             *r &= ~(v & bytemask);          /* write-1-to-clear */
@@ -664,6 +776,7 @@ static void sysregs_reset_hold(Object *obj, ResetType type)
         s->regs[t->regs[i].offset >> 2] = t->regs[i].reset;
     }
     s->key_armed = false;
+    s->stcu_unlock = 0;
     s->rtc_running = false;
     s->rtc_ticks_at_pause = 0;
     s->api_armed = false;

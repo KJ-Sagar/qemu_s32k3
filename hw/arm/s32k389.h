@@ -247,14 +247,6 @@ OBJECT_DECLARE_SIMPLE_TYPE(S32K389State, S32K389)
 // exceptions all function normally) but no peripheral wired to them yet.
 #define S32K389_NUM_CORES 4
 
-// STCU2 (Self-Test Control Unit) - manual Chapter 54. UNVERIFIED
-// PLACEHOLDER base address: the manual repeatedly defers STCU2's
-// register memory map to the missing interrupt/memory-map spreadsheet,
-// so no confirmed address was found in the available excerpts. This is
-// a minimal read-only stub (BSTART/ALGOSEL storage + an always-pass
-// lockstep/self-test status word) - not a real self-test engine.
-#define S32K3_STCU2_BASE 0x40054000
-#define S32K3_STCU2_SIZE 0x4000
 
 // GMAC Ethernet
 // Manual Chapter 76 section 76.1.1 "GMAC instances and configuration",
@@ -399,10 +391,7 @@ typedef struct S32K389State {
   MemoryRegion core1_itcm, core1_dtcm, core1_dtcm_stack;
   MemoryRegion core2_itcm, core2_dtcm, core2_dtcm_stack;
   MemoryRegion core3_itcm, core3_dtcm, core3_dtcm_stack;
-  MemoryRegion stcu2;
   bool irq_all_cores;         // MSCM IRSPRC reset 0xF instead of 0x1
-  uint32_t stcu2_bstart;
-  uint32_t stcu2_algosel;
 
   Clock* sysclk;
  

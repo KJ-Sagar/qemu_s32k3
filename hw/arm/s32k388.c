@@ -130,6 +130,7 @@ static void s32k388_init_system_blocks(S32K388State *s, ARMv7MState *armv7m)
     s32k388_new_sysregs(S32K3_SYSREGS_MC_ME, S32K3_MC_ME_BASE_ADDR, rgm, 0);
     s32k388_new_sysregs(S32K3_SYSREGS_CONFIG_GPR, S32K3_CONFIG_GPR_BASE_ADDR,
                         NULL, 0);
+    s32k388_new_sysregs(S32K3_SYSREGS_STCU2, S32K3_STCU2_BASE_ADDR, NULL, 0);
     rtc = s32k388_new_sysregs(S32K3_SYSREGS_RTC, S32K3_RTC_BASE, NULL, 0);
     sysbus_connect_irq(SYS_BUS_DEVICE(rtc), 0,
                        qdev_get_gpio_in(DEVICE(armv7m), S32K3_RTC_IRQ));

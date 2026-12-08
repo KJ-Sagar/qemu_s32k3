@@ -146,70 +146,6 @@ static const MemoryRegionOps s32k389_clkgen_ops = {
 };
 
 /*
- * STCU2 (Self-Test Control Unit) minimal stub - see the S32K3_STCU2_BASE
- * comment in the header for scope/caveats. Offsets are our own choice
- * (not manual-verified): 0x0 = BSTART (self-test start pulses, read back
- * as always-idle/complete), 0x4 = ALGOSEL (algorithm select, plain
- * storage), 0x8 = a synthetic "lockstep/self-test status" word that
- * always reports all 4 cores present, decoupled (split-lock), and the
- * last self-test as passed - there is no real BIST/LBIST/MBIST engine
- * behind this.
- */
-#define S32K389_STCU2_BSTART  0x0
-#define S32K389_STCU2_ALGOSEL 0x4
-#define S32K389_STCU2_STATUS  0x8
-#define S32K389_STCU2_STATUS_VALUE 0x0000000Fu /* 4 cores, self-test pass */
-
-static uint64_t s32k389_stcu2_read(void *opaque, hwaddr offset, unsigned size)
-{
-    S32K389State *s = opaque;
-
-    switch (offset) {
-    case S32K389_STCU2_BSTART:
-        return s->stcu2_bstart;
-    case S32K389_STCU2_ALGOSEL:
-        return s->stcu2_algosel;
-    case S32K389_STCU2_STATUS:
-        return S32K389_STCU2_STATUS_VALUE;
-    default:
-        return 0;
-    }
-}
-
-static void s32k389_stcu2_write(void *opaque, hwaddr offset,
-                                uint64_t value, unsigned size)
-{
-    S32K389State *s = opaque;
-
-    switch (offset) {
-    case S32K389_STCU2_BSTART:
-        /* Real BSTART pulses trigger a BIST run and self-clear; since
-         * there's no BIST engine here, just store it (harmless echo). */
-        s->stcu2_bstart = value;
-        break;
-    case S32K389_STCU2_ALGOSEL:
-        s->stcu2_algosel = value;
-        break;
-    case S32K389_STCU2_STATUS:
-        qemu_log_mask(LOG_GUEST_ERROR,
-                      "s32k389.stcu2: status word is read-only\n");
-        break;
-    default:
-        break;
-    }
-}
-
-static const MemoryRegionOps s32k389_stcu2_ops = {
-    .read = s32k389_stcu2_read,
-    .write = s32k389_stcu2_write,
-    .endianness = DEVICE_LITTLE_ENDIAN,
-    .impl.min_access_size = 4,
-    .impl.max_access_size = 4,
-    .valid.min_access_size = 4,
-    .valid.max_access_size = 4,
-};
-
-/*
  * The S32K3 boot ROM locates the application through the IVT header at the
  * start of code flash: tag 0x5AA55AA5 at +0x00 and the application boot
  * (vector table) address at +0x0C.  Honour it so images whose vector table
@@ -1011,12 +947,15 @@ static void s32k389_init(MachineState* machine) {
     memory_region_add_subregion_overlap(system_memory, S32K3_MC_ME_BASE,
                                         &s->mc_me, 1);
 
-    // STCU2 (Self-Test Control Unit) minimal stub - see S32K3_STCU2_BASE
-    // comment in the header. UNVERIFIED PLACEHOLDER base address.
-    memory_region_init_io(&s->stcu2, NULL, &s32k389_stcu2_ops, s,
-                          "s32k389.stcu2", S32K3_STCU2_SIZE);
-    memory_region_add_subregion_overlap(system_memory, S32K3_STCU2_BASE,
-                                        &s->stcu2, 1);
+    // STCU2 (RM chapter 54, base 0x403A0000 per the memory-map workbook).
+    {
+        DeviceState *stcu = qdev_new(TYPE_S32K3_SYSREGS);
+
+        qdev_prop_set_uint32(stcu, "module", S32K3_SYSREGS_STCU2);
+        sysbus_realize_and_unref(SYS_BUS_DEVICE(stcu), &error_fatal);
+        sysbus_mmio_map_overlap(SYS_BUS_DEVICE(stcu), 0,
+                                S32K3_STCU2_BASE_ADDR, 1);
+    }
 
     // Enabling semihosting for guest BKPT operations
     qemu_semihosting_enable();

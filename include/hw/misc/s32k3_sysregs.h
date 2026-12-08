@@ -26,6 +26,7 @@ typedef enum S32K3SysRegsModule {
     S32K3_SYSREGS_SXOSC,
     S32K3_SYSREGS_MC_ME,
     S32K3_SYSREGS_CONFIG_GPR,
+    S32K3_SYSREGS_STCU2,
     S32K3_SYSREGS_NUM_MODULES,
 } S32K3SysRegsModule;
 
@@ -41,6 +42,7 @@ typedef enum S32K3SysRegsModule {
 #define S32K3_SXOSC_BASE_ADDR       0x402CC000
 #define S32K3_MC_ME_BASE_ADDR       0x402DC000
 #define S32K3_CONFIG_GPR_BASE_ADDR  0x4039C000
+#define S32K3_STCU2_BASE_ADDR       0x403A0000
 #define S32K3_RTC_IRQ               102
 
 /* MC_RGM flag bits written by MC_ME software reset requests. */
@@ -77,6 +79,9 @@ struct S32K3SysRegsState {
 
     /* MC_ME: two-write key sequence state */
     bool key_armed;
+
+    /* STCU2: SKC key sequence progress (0 = locked, 1 = key1 seen, 2 = unlocked) */
+    unsigned stcu_unlock;
 
     /* RTC */
     QEMUTimer *timer;

@@ -1,5 +1,5 @@
 /*
- * S32K388 system register blocks: MSCM, MC_RGM, DCM_GPR, RTC, SXOSC, MC_ME,
+ * S32K388/S32K389 system register blocks (STCU2 on both): MSCM, MC_RGM, DCM_GPR, RTC, SXOSC, MC_ME,
  * Configuration_GPR (0x4039C064) and SIUL2 pad presence.
  *
  * Expected reset values come from the S32K3xx reference manual register
@@ -27,6 +27,10 @@ static QTestState *start(void)
 {
     return qtest_init("-machine s32k388");
 }
+
+#define STCU_BASE       0x403a0000
+#define STCU_KEY1       0x753f924e
+#define STCU_KEY2       0x8ac06db1
 
 static void test_config_gpr(void)
 {
@@ -73,6 +77,76 @@ static void test_mc_rgm(void)
     qtest_writel(qts, MC_RGM_BASE + 0x00, 1);
     g_assert_cmphex(qtest_readl(qts, MC_RGM_BASE + 0x00), ==, 0);
     qtest_quit(qts);
+}
+
+/* STCU2 (RM ch. 54): reset values, SKC unlock, CFG.WRP, RUNSW, INVPSW. */
+static void check_stcu2(const char *machine)
+{
+    char *args = g_strdup_printf("-machine %s", machine);
+    QTestState *qts = qtest_init(args);
+
+    g_free(args);
+    g_assert_cmphex(qtest_readl(qts, STCU_BASE + 0x14), ==, 0xffff);   /* WDG */
+    g_assert_cmphex(qtest_readl(qts, STCU_BASE + 0x220), ==, 0xffffffff);
+    g_assert_cmphex(qtest_readl(qts, STCU_BASE + 0x0c), ==, 0);
+
+    /* Locked: writes are ignored until key1 then key2 are written. */
+    qtest_writel(qts, STCU_BASE + 0x2200, 0x1234);
+    g_assert_cmphex(qtest_readl(qts, STCU_BASE + 0x2200), ==, 0);
+    qtest_writel(qts, STCU_BASE + 0x08, STCU_KEY2);          /* wrong order */
+    qtest_writel(qts, STCU_BASE + 0x2200, 0x1234);
+    g_assert_cmphex(qtest_readl(qts, STCU_BASE + 0x2200), ==, 0);
+    qtest_writel(qts, STCU_BASE + 0x08, STCU_KEY1);
+    qtest_writel(qts, STCU_BASE + 0x08, STCU_KEY2);
+    g_assert_cmphex(qtest_readl(qts, STCU_BASE + 0x08), ==, 0);    /* SKC RAZ */
+    qtest_writel(qts, STCU_BASE + 0x2200, 0x1234);
+    g_assert_cmphex(qtest_readl(qts, STCU_BASE + 0x2200), ==, 0x1234);
+
+    /* Valid first pointer (LBIST0): the run completes and reports PASS. */
+    qtest_writel(qts, STCU_BASE + 0x0c, 0);
+    qtest_writel(qts, STCU_BASE + 0x04, 1);
+    g_assert_cmphex(qtest_readl(qts, STCU_BASE + 0x04) & 1, ==, 0);
+    g_assert_cmphex(qtest_readl(qts, STCU_BASE + 0x4c), ==, 1);
+    g_assert_cmphex(qtest_readl(qts, STCU_BASE + 0x5c), ==, 1);
+    g_assert_cmphex(qtest_readl(qts, STCU_BASE + 0x24), ==, 0);
+    /* The lock re-arms at the end of a run. */
+    qtest_writel(qts, STCU_BASE + 0x2200, 0x5678);
+    g_assert_cmphex(qtest_readl(qts, STCU_BASE + 0x2200), ==, 0x1234);
+
+    /* Invalid first pointer sets ERR_STAT[INVPSW]; MBIST3 is valid. */
+    qtest_writel(qts, STCU_BASE + 0x08, STCU_KEY1);
+    qtest_writel(qts, STCU_BASE + 0x08, STCU_KEY2);
+    qtest_writel(qts, STCU_BASE + 0x0c, 5u << 21);
+    qtest_writel(qts, STCU_BASE + 0x04, 1);
+    g_assert_cmphex(qtest_readl(qts, STCU_BASE + 0x24), ==, 1u << 16);
+    qtest_writel(qts, STCU_BASE + 0x08, STCU_KEY1);
+    qtest_writel(qts, STCU_BASE + 0x08, STCU_KEY2);
+    qtest_writel(qts, STCU_BASE + 0x0c, (0x80u + 3) << 21);
+    qtest_writel(qts, STCU_BASE + 0x04, 1);
+    g_assert_cmphex(qtest_readl(qts, STCU_BASE + 0x24), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, STCU_BASE + 0x10c), ==, 1u << 3);
+    g_assert_cmphex(qtest_readl(qts, STCU_BASE + 0x14c), ==, 1u << 3);
+
+    /* CFG.WRP blocks every other register until it is cleared again. */
+    qtest_writel(qts, STCU_BASE + 0x08, STCU_KEY1);
+    qtest_writel(qts, STCU_BASE + 0x08, STCU_KEY2);
+    qtest_writel(qts, STCU_BASE + 0x0c, 0x100);
+    qtest_writel(qts, STCU_BASE + 0x2200, 0x1);
+    g_assert_cmphex(qtest_readl(qts, STCU_BASE + 0x2200), ==, 0x1234);
+    qtest_writel(qts, STCU_BASE + 0x0c, 0x0);
+    qtest_writel(qts, STCU_BASE + 0x2200, 0x1);
+    g_assert_cmphex(qtest_readl(qts, STCU_BASE + 0x2200), ==, 0x1);
+    qtest_quit(qts);
+}
+
+static void test_stcu2_s32k388(void)
+{
+    check_stcu2("s32k388");
+}
+
+static void test_stcu2_s32k389(void)
+{
+    check_stcu2("s32k389");
 }
 
 static void test_dcm(void)
@@ -214,6 +288,8 @@ int main(int argc, char **argv)
     qtest_add_func("s32k388/sysregs/sxosc", test_sxosc);
     qtest_add_func("s32k388/sysregs/mc-me", test_mc_me);
     qtest_add_func("s32k388/sysregs/rtc", test_rtc);
+    qtest_add_func("s32k388/sysregs/stcu2", test_stcu2_s32k388);
+    qtest_add_func("s32k389/sysregs/stcu2", test_stcu2_s32k389);
     qtest_add_func("s32k388/siul2/pad-presence", test_siul2_pads);
     return g_test_run();
 }

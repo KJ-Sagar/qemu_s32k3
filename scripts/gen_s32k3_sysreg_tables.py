@@ -22,9 +22,10 @@ MODULES = [
     ("sxosc",      r"^29\.6\.1 SXOSC memory map",                r"^29\.6\.2 ",    "SXOSC 0x402CC000"),
     ("mc_me",      r"^46\.7\.1 MC_ME memory map",                r"^46\.7\.2 ",    "MC_ME 0x402DC000"),
     ("config_gpr", r"^36\.5\.1 Configuration_GPR memory map",    r"^36\.5\.2 ",    "Configuration_GPR 0x4039C000"),
+    ("stcu2",      r"^54\.9\.1 STCU2 memory map",               r"^54\.9\.2 ",    "STCU2 0x403A0000"),
 ]
 
-ROW = re.compile(r"^\s+([0-9A-Fa-f]+)h\s+(.*?)\s{2,}(\d+)\s+(RW|R)\s+(\S.*)$")
+ROW = re.compile(r"^\s+([0-9A-Fa-f]+)h\s+(.*?)\s{2,}(\d+)\s+(RW|R|W)\s+(\S.*)$")
 NAME = re.compile(r"\(([A-Za-z0-9_]+)\)\s*$")
 
 
@@ -77,6 +78,10 @@ def main():
         a = find(lines, a_rx)
         b = find(lines, b_rx, a + 1)
         rows = extract(lines, a, b)
+        if name == "stcu2":
+            # The RM lists MB_CTRL0 - MB_CTRL18 as one range row (2214h-225Ch).
+            rows += [(0x2214 + 4 * n, "MB_CTRL%d" % n, "RW", 0, False)
+                     for n in range(19)]
         if name == "mscm":
             rows = [r for r in rows if r[0] < 0x880]
         seen = set()
