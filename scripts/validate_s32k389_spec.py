@@ -17,8 +17,8 @@ from openpyxl import load_workbook
 
 ROOT = Path(__file__).resolve().parents[1]
 HEADER = ROOT / "hw/arm/s32k389.h"
-MEMORY_WORKBOOK = ROOT / "NXP Manuals" / "S32K3xx_memory_map.xlsx"
-INTERRUPT_WORKBOOK = ROOT / "NXP Manuals" / "S32K3xx_interrupt_map.xlsx"
+MEMORY_WORKBOOK = ROOT / "NXP Manuals" / "excels" / "S32K3xx_memory_map.xlsx"
+INTERRUPT_WORKBOOK = ROOT / "NXP Manuals" / "excels" / "S32K3xx_interrupt_map.xlsx"
 # These workbooks have different layouts: S32K389 is column 23 (zero-based)
 # in the memory map and column 22 in the interrupt map.
 S32K389_MEMORY_COLUMN = 23
@@ -175,24 +175,10 @@ def validate_base_macros(macros: dict[str, int], base_lookup: dict[str, int]) ->
         "S32K3_ADC0_BASE": "adc 0",
         "S32K3_ADC1_BASE": "adc 1",
         "S32K3_ADC2_BASE": "adc 2",
-<<<<<<< HEAD
         **{
             f"S32K3_FLEXCAN{i}_BASE": f"flexcan {i}"
             for i in range(12)
         },
-=======
-        "S32K3_FLEXCAN0_BASE": "flexcan 0",
-        "S32K3_FLEXCAN1_BASE": "flexcan 1",
-        "S32K3_FLEXCAN2_BASE": "flexcan 2",
-        "S32K3_FLEXCAN3_BASE": "flexcan 3",
-        "S32K3_FLEXCAN4_BASE": "flexcan 4",
-        "S32K3_FLEXCAN5_BASE": "flexcan 5",
-        "S32K3_FLEXCAN6_BASE": "flexcan 6",
-        "S32K3_FLEXCAN7_BASE": "flexcan 7",
-        "S32K3_FLEXCAN8_BASE": "flexcan 8",
-        "S32K3_FLEXCAN9_BASE": "flexcan 9",
-        "S32K3_FLEXCAN10_BASE": "flexcan 10",
-        "S32K3_FLEXCAN11_BASE": "flexcan 11",
         "S32K3_LPI2C0_BASE": "lpi2c 0",
         "S32K3_LPI2C1_BASE": "lpi2c 1",
         "S32K3_LPSPI0_BASE": "lpspi 0",
@@ -203,7 +189,6 @@ def validate_base_macros(macros: dict[str, int], base_lookup: dict[str, int]) ->
         "S32K3_LPSPI5_BASE": "lpspi 5",
         "S32K3_EDMA_MGMT_BASE": "edma",
         "S32K3_EDMA_CH_BASE": "edma tcd 0",
->>>>>>> bf1ff38d14763391fc50f0e4a9625b32fa80c2ff
         "S32K3_EMIOS0_BASE": "emios0",
         "S32K3_EMIOS1_BASE": "emios1",
         "S32K3_EMIOS2_BASE": "emios2",

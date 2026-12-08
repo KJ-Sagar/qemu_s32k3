@@ -236,7 +236,7 @@ This roadmap is complete when the board crosses from "wired and usable" to "VDK-
 - [hw/net/s32k3_flexcan.h](hw/net/s32k3_flexcan.h)
 - [hw/net/npcm_gmac.c](hw/net/npcm_gmac.c)
 - [scripts/validate_s32k389_spec.py](scripts/validate_s32k389_spec.py)
-- [HANDOFFS/HANDOFF.md](HANDOFFS/HANDOFF.md)
+- [HANDOFFS/archive/HANDOFF_original.md](HANDOFFS/archive/HANDOFF_original.md)
 
 ## Summary
 

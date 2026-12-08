@@ -156,7 +156,7 @@ expanded to all three DMA channels.
 | [`tests/qtest/s32k389-gmac-test.c`](../tests/qtest/s32k389-gmac-test.c) | Socket-backed EQOS RX/TX, multi-descriptor and ring behavior, filtering, MDIO/link tests, DMA error/reset/recovery, queue/channel tests, and GMAC1 datapath/IRQ checks. |
 | [`tests/qtest/meson.build`](../tests/qtest/meson.build) | Registers/builds the S32K389 GMAC qtest target. |
 | [`scripts/launch_qemu_389.sh`](../scripts/launch_qemu_389.sh) | Adds separate optional GMAC1 backend configuration while preserving GMAC0 launcher behavior. |
-| [`HANDOFFS/docs/s32k389-ethernet-driver-audit.md`](./docs/s32k389-ethernet-driver-audit.md) | Records the original firmware MMIO observations, initial model mismatch, and black-box test context. |
+| [`HANDOFFS/s32k389-ethernet-driver-audit.md`](./s32k389-ethernet-driver-audit.md) | Records the original firmware MMIO observations, initial model mismatch, and black-box test context. |
 
 The shared implementation is intentional: the S32K3 behavior is gated by a
 device property so the changes do not redefine the NPCM register model for
@@ -321,5 +321,5 @@ for validating the outstanding feature set.
 
 Related documents:
 
-- [Ethernet driver audit](./docs/s32k389-ethernet-driver-audit.md)
+- [Ethernet driver audit](./s32k389-ethernet-driver-audit.md)
 - [Implementation handoff](./HANDOFF_NEW.md)

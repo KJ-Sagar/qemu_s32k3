@@ -43,7 +43,7 @@ There are other pre-existing changes in this worktree. Check `git status`
 before editing or cleaning files, and preserve unrelated work.
 
 The detailed Ethernet driver audit is at
-[`docs/s32k389-ethernet-driver-audit.md`](./docs/s32k389-ethernet-driver-audit.md).
+[`s32k389-ethernet-driver-audit.md`](./s32k389-ethernet-driver-audit.md).
 Ethernet driver-level EQOS work is in progress as of 1 October 2026; see
 Section 5 for the implementation and validation state.
 
@@ -108,7 +108,7 @@ Source:
 
 - [s32k3_swt.c](../hw/watchdog/s32k3_swt.c)
 - [s32k3_swt.h](../hw/watchdog/s32k3_swt.h)
-- [s32k389-watchdog-testing.md](./docs/s32k389-watchdog-testing.md)
+- [s32k389-watchdog-testing.md](./s32k389-watchdog-testing.md)
 - [s32k389-watchdog-test.sh](../scripts/s32k389-watchdog-test.sh)
 
 ### 3.1 Instances and addresses
