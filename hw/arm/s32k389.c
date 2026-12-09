@@ -342,6 +342,16 @@ static void s32k389_init_flexcan(S32K389State *s, ARMv7MState *armv7m) {
         S32K3_FLEXCAN10_MB_IRQ,
         S32K3_FLEXCAN11_MB_IRQ,
     };
+    /*
+     * {MB line 32, MB line 64, bus-off/error group} IRQs per instance, from
+     * S32K3xx_interrupt_map.xlsx (S32K389 column); -1 = no such line.
+     */
+    static const int flexcan_extra_irq[S32K389_CAN_COUNT][3] = {
+        { 111, 112, 109 }, { 115, 129, 113 }, { 118, 130, 116 },
+        { 131, -1, 119 }, { 132, -1, 121 }, { 133, -1, 123 },
+        { 134, -1, 125 }, { 135, -1, 127 }, { 67, -1, 59 },
+        { 76, -1, 68 }, { 140, -1, 103 }, { 176, -1, 163 },
+    };
     static const uint32_t flexcan_instance[S32K389_CAN_COUNT] = {
         0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11
     };
@@ -352,6 +362,7 @@ static void s32k389_init_flexcan(S32K389State *s, ARMv7MState *armv7m) {
     for (int i = 0; i < S32K389_CAN_COUNT; i++) {
         DeviceState *dev = qdev_new(TYPE_S32K3X8_FLEXCAN);
         s->flexcan[i] = dev;
+        qdev_set_id(dev, g_strdup_printf("flexcan%d", i), &error_fatal);
  
         qdev_prop_set_uint32(dev, "can-instance", flexcan_instance[i]);
         if (s->canbus[i]) {
@@ -367,6 +378,12 @@ static void s32k389_init_flexcan(S32K389State *s, ARMv7MState *armv7m) {
  
         sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0,
                             s32k389_periph_irq(flexcan_mb_irq[i]));
+        for (int l = 0; l < 3; l++) {
+            if (flexcan_extra_irq[i][l] >= 0) {
+                sysbus_connect_irq(SYS_BUS_DEVICE(dev), 1 + l,
+                                   s32k389_periph_irq(flexcan_extra_irq[i][l]));
+            }
+        }
     }
  
     qemu_log_mask(CPU_LOG_INT, "FlexCAN instances initialized\n");

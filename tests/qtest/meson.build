@@ -242,6 +242,7 @@ qtests_arm = \
   (config_all_devices.has_key('CONFIG_S32K388') ? ['s32k3-sysregs-test'] : []) + \
   (config_all_devices.has_key('CONFIG_S32K388') ? ['s32k388-boot-header-test'] : []) + \
   (config_all_devices.has_key('CONFIG_S32K388') ? ['s32k3-lpuart-test'] : []) + \
+  (config_all_devices.has_key('CONFIG_S32K388') ? ['s32k3-flexcan-test'] : []) + \
   (config_all_devices.has_key('CONFIG_S32K389') ? ['s32k389-boot-header-test'] : []) + \
   (config_all_devices.has_key('CONFIG_S32K389') ? ['s32k389-gmac-test'] : []) + \
   (config_all_devices.has_key('CONFIG_S32K389') ? ['s32k389-io-test'] : []) + \
