@@ -80,7 +80,10 @@ OBJECT_DECLARE_SIMPLE_TYPE(S32K388State, S32K388)
 #define S32K3_SXOSC_SIZE            0x4000
 
 // LPUART
+#define S32K3_NUM_LPUART            16
+#define S32K3_LPUART_IRQ_BASE       141   /* LPUARTn = 141 + n */
 #define S32K3_UART_BASE             0x40328000
+#define S32K3_LPUART0_BASE          S32K3_UART_BASE
 #define S32K3_LPUART0_IRQ           141
 #define S32K3_LPUART1_BASE          0x4032C000
 #define S32K3_LPUART2_BASE          0x40330000
@@ -223,6 +226,7 @@ typedef struct S32K388State {
   Clock* sysclk;
   DeviceState* uart;
   DeviceState* uart0;         // LPUART0, paired with FlexIO
+  DeviceState* lpuart[S32K3_NUM_LPUART]; // all LPUART instances (0..15)
   DeviceState* flexio;
   DeviceState* lpspi[S32K388_NUM_LPSPI];
   DeviceState* lpi2c[S32K388_NUM_LPI2C];

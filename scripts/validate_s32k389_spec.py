@@ -201,7 +201,7 @@ def validate_base_macros(macros: dict[str, int], base_lookup: dict[str, int]) ->
         "S32K3_SWT1_BASE": "swt 1",
         "S32K3_SWT2_BASE": "swt 2",
         "S32K3_SWT3_BASE": "swt 3",
-        "S32K3_LPUART3_BASE": "lpuart 3",
+        **{f"S32K3_LPUART{i}_BASE": f"lpuart {i}" for i in range(16)},
     }
     failures: list[str] = []
     for macro, key_name in expected.items():
@@ -228,6 +228,14 @@ def main() -> int:
     failures = []
     failures.extend(validate_irq_macros(macros, irq_lookup))
     failures.extend(validate_base_macros(macros, base_lookup))
+    for i in range(16):
+        key = ("lpuart0" if i == 0 else f"lpuart {i}", "transmit interrupt")
+        want = irq_lookup.get(key)
+        have = macros.get("S32K3_LPUART_IRQ_BASE")
+        if want is None or have is None or have + i != want:
+            failures.append(f"LPUART{i} IRQ: header "
+                            f"{None if have is None else have + i} != "
+                            f"spreadsheet {want}")
 
     if failures:
         print("S32K389 specification validation failed:")

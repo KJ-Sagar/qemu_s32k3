@@ -251,6 +251,26 @@ static qemu_irq s32k389_periph_irq(int irq)
     return qdev_get_gpio_in_named(s32k389_mscm(), "irq-in", irq);
 }
 
+static const hwaddr s32k3_lpuart_bases[S32K3_NUM_LPUART] = {
+    S32K3_LPUART0_BASE,
+    S32K3_LPUART1_BASE,
+    S32K3_LPUART2_BASE,
+    S32K3_LPUART3_BASE,
+    S32K3_LPUART4_BASE,
+    S32K3_LPUART5_BASE,
+    S32K3_LPUART6_BASE,
+    S32K3_LPUART7_BASE,
+    S32K3_LPUART8_BASE,
+    S32K3_LPUART9_BASE,
+    S32K3_LPUART10_BASE,
+    S32K3_LPUART11_BASE,
+    S32K3_LPUART12_BASE,
+    S32K3_LPUART13_BASE,
+    S32K3_LPUART14_BASE,
+    S32K3_LPUART15_BASE,
+};
+
+
 static bool s32k389_realize_sysbus_device(DeviceState *dev,
                                            ARMv7MState *armv7m,
                                            hwaddr base, int irq,
@@ -877,20 +897,31 @@ static void s32k389_init(MachineState* machine) {
     // machine can expose UART traffic before the rest of the peripheral set is
     // brought up.
     qemu_log_mask(CPU_LOG_INT, "Initializing UART\n");
-    dev = qdev_new(TYPE_S32E8_LPUART);
- 
-    // Configure UART
-    qdev_prop_set_chr(dev, "chardev", serial_hd(0));
-    qdev_prop_set_uint32(dev, "lpuart_id", 3);
-    s->uart = dev;
- 
-    if (!s32k389_realize_sysbus_device(dev, &s->armv7m,
-                                        S32K3_CONSOLE_LPUART_BASE,
-                                        S32K3_CONSOLE_LPUART_IRQ,
-                                        "console UART")) {
-        return;
+    /*
+     * All 16 LPUART instances (workbooks: LPUARTn @ base, IRQ 141 + n).
+     * LPUART3 is the console on -serial 0; others take -serial 1.. in order.
+     */
+    {
+        int next_serial = 1;
+
+        for (int i = 0; i < S32K3_NUM_LPUART; i++) {
+            g_autofree char *name = g_strdup_printf("LPUART%d", i);
+            Chardev *chr = (i == 3) ? serial_hd(0) : serial_hd(next_serial++);
+
+            dev = qdev_new(TYPE_S32E8_LPUART);
+            qdev_prop_set_chr(dev, "chardev", chr);
+            qdev_prop_set_uint32(dev, "lpuart_id", i);
+            s->lpuart[i] = dev;
+            if (!s32k389_realize_sysbus_device(dev, &s->armv7m,
+                                                s32k3_lpuart_bases[i],
+                                                S32K3_LPUART_IRQ_BASE + i,
+                                                name)) {
+                return;
+            }
+        }
+        s->uart = s->lpuart[3];
     }
- 
+
     s32k389_init_siul2(s, &s->armv7m);
     s32k389_init_user_io(s);
 

@@ -142,6 +142,26 @@ static void s32k388_init_system_blocks(S32K388State *s, ARMv7MState *armv7m)
                                         &s->clkgen_stub, 1);
 }
 
+static const hwaddr s32k3_lpuart_bases[S32K3_NUM_LPUART] = {
+    S32K3_LPUART0_BASE,
+    S32K3_LPUART1_BASE,
+    S32K3_LPUART2_BASE,
+    S32K3_LPUART3_BASE,
+    S32K3_LPUART4_BASE,
+    S32K3_LPUART5_BASE,
+    S32K3_LPUART6_BASE,
+    S32K3_LPUART7_BASE,
+    S32K3_LPUART8_BASE,
+    S32K3_LPUART9_BASE,
+    S32K3_LPUART10_BASE,
+    S32K3_LPUART11_BASE,
+    S32K3_LPUART12_BASE,
+    S32K3_LPUART13_BASE,
+    S32K3_LPUART14_BASE,
+    S32K3_LPUART15_BASE,
+};
+
+
 static bool s32k388_realize_sysbus_device(DeviceState *dev,
                                            ARMv7MState *armv7m,
                                            hwaddr base, int irq,
@@ -586,33 +606,32 @@ static void s32k388_init(MachineState* machine) {
     create_unimplemented_device("s32k3x8.peripherals", S32K3_PERIPH_BASE,
                                16 * MiB);
 
-    // Initialize UART
-    qemu_log_mask(CPU_LOG_INT, "Initializing UART\n");
-    dev = qdev_new(TYPE_S32E8_LPUART);
-
-    // Configure UART
-    qdev_prop_set_chr(dev, "chardev", serial_hd(0));
-    qdev_prop_set_uint32(dev, "lpuart_id", 3);
-    s->uart = dev;
-
-    if (!s32k388_realize_sysbus_device(dev, &s->armv7m,
-                                        S32K3_CONSOLE_LPUART_BASE,
-                                        S32K3_CONSOLE_LPUART_IRQ,
-                                        "console UART")) {
-        return;
-    }
-
     /*
-     * LPUART0 (0x40328000, IRQ 141 per the interrupt workbook).  The
-     * LpuartFlexio example sends on it and receives through FlexIO, so FlexIO
-     * is wired to this instance; it has no host chardev of its own.
+     * All 16 LPUART instances (memory/interrupt workbooks: LPUARTn @ base,
+     * IRQ 141 + n).  LPUART3 is the console on -serial 0; the remaining
+     * instances take -serial 1.. in instance order.  LPUART0 is paired with
+     * FlexIO for the LpuartFlexio example.
      */
-    dev = qdev_new(TYPE_S32E8_LPUART);
-    qdev_prop_set_uint32(dev, "lpuart_id", 0);
-    s->uart0 = dev;
-    if (!s32k388_realize_sysbus_device(dev, &s->armv7m, S32K3_UART_BASE,
-                                        S32K3_LPUART0_IRQ, "LPUART0")) {
-        return;
+    {
+        int next_serial = 1;
+
+        for (int i = 0; i < S32K3_NUM_LPUART; i++) {
+            g_autofree char *name = g_strdup_printf("LPUART%d", i);
+            Chardev *chr = (i == 3) ? serial_hd(0) : serial_hd(next_serial++);
+
+            dev = qdev_new(TYPE_S32E8_LPUART);
+            qdev_prop_set_chr(dev, "chardev", chr);
+            qdev_prop_set_uint32(dev, "lpuart_id", i);
+            s->lpuart[i] = dev;
+            if (!s32k388_realize_sysbus_device(dev, &s->armv7m,
+                                                s32k3_lpuart_bases[i],
+                                                S32K3_LPUART_IRQ_BASE + i,
+                                                name)) {
+                return;
+            }
+        }
+        s->uart = s->lpuart[3];
+        s->uart0 = s->lpuart[0];
     }
 
     // Initialize the FlexIO UART channels used for board-level loopback

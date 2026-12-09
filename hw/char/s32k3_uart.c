@@ -290,11 +290,21 @@ static void s32k3x8_lpuart_write(void *opaque, hwaddr addr, uint64_t val, unsign
                      */
                     uint8_t tx_byte = fifo_pop(s, true);
 
-                    if (qemu_chr_fe_backend_connected(&s->chr)) {
-                        qemu_chr_fe_write(&s->chr, &tx_byte, 1);
-                    }
-                    if (s->tx_sink) {
-                        s->tx_sink(s->tx_sink_opaque, tx_byte);
+                    if ((s->ctrl & CTRL_LOOPS) && s->rx_enabled) {
+                        /* Internal loop: TX is looped to RX, pin not driven */
+                        if (fifo_is_full(s, false)) {
+                            s->stat |= STAT_OR;
+                        } else {
+                            fifo_push(s, tx_byte, false);
+                        }
+                        update_uart_status_from_fifo(s);
+                    } else {
+                        if (qemu_chr_fe_backend_connected(&s->chr)) {
+                            qemu_chr_fe_write(&s->chr, &tx_byte, 1);
+                        }
+                        if (s->tx_sink) {
+                            s->tx_sink(s->tx_sink_opaque, tx_byte);
+                        }
                     }
                     
                     /* If FIFO is empty, set TC flag to indicate transmission complete */

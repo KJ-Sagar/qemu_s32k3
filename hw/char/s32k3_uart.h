@@ -37,6 +37,8 @@ typedef void (*S32K3LPUARTTxSink)(void *opaque, uint8_t byte);
 #define GLOBAL_ENABLE     (1 << 1)    /* UART Enable */
 
 /* CTRL Register Bits */
+#define CTRL_LOOPS        (1 << 7)    /* Loop Mode Select (internal TX->RX) */
+#define CTRL_RSRC         (1 << 5)    /* Receiver Source Select (single-wire) */
 #define CTRL_TE           (1 << 19)   /* Transmitter Enable */
 #define CTRL_RE           (1 << 18)   /* Receiver Enable */
 #define CTRL_RIE          (1 << 21)   /* Receiver Interrupt Enable */

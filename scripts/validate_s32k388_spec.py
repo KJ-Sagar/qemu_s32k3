@@ -117,7 +117,7 @@ BASES = {
     "S32K3_SAI0_BASE": "sai0", "S32K3_SAI1_BASE": "sai1",
     "S32K3_SWT0_BASE": "swt 0", "S32K3_SWT1_BASE": "swt 1",
     "S32K3_SWT2_BASE": "swt 2", "S32K3_SWT3_BASE": "swt 3",
-    "S32K3_LPUART3_BASE": "lpuart 3",
+    **{f"S32K3_LPUART{i}_BASE": f"lpuart {i}" for i in range(16)},
     "S32K3_CRC_BASE": "crc",
     # System blocks added with s32k3-sysregs / SIUL2 / flash controller.
     "S32K3_MSCM_BASE": "mscm", "S32K3_RTC_BASE": "rtc",
@@ -164,6 +164,7 @@ IRQS = {
     **{f"S32K3_SWT{i}_IRQ": (f"watchdog {i}", "platform watchdog initial time out")
        for i in range(4)},
     "S32K3_CONSOLE_LPUART_IRQ": ("lpuart 3", "transmit interrupt"),
+    "S32K3_LPUART0_IRQ": ("lpuart0", "transmit interrupt"),
     "S32K3_RTC_IRQ": ("rtc", "rtcf or rovrf interrupt to be serviced by the "
                               "system controller"),
     **{f"S32K3_SIUL2_IRQ{i}": (f"siul irq{i}", f"external interrupt vector {i}")
@@ -235,6 +236,19 @@ def main() -> int:
         elif want != actual:
             failures.append(f"{macro}: header {actual} != workbook {want}")
         checked += 1
+
+    # All 16 LPUART instances: IRQ = S32K3_LPUART_IRQ_BASE + n.
+    for i in range(16):
+        key = ("lpuart0" if i == 0 else f"lpuart {i}", "transmit interrupt")
+        want = irqs.get((norm(key[0]), norm(key[1])))
+        have = macros.get("S32K3_LPUART_IRQ_BASE")
+        if want is None or have is None or have + i != want:
+            failures.append(f"LPUART{i} IRQ: header "
+                            f"{None if have is None else have + i} != workbook {want}")
+        checked += 1
+    if macros.get("S32K3_NUM_LPUART") != 16:
+        failures.append("S32K3_NUM_LPUART != 16")
+    checked += 1
 
     # SIUL2 external interrupt vectors 0..3 are consecutive IRQs.
     first = macros.get("S32K3_SIUL2_IRQ0")
