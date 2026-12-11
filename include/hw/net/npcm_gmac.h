@@ -177,6 +177,8 @@ typedef struct NPCMGMACState {
     uint16_t phy_c45[NPCM_GMAC_MAX_PHYS][32][32];
     uint16_t c45_address[NPCM_GMAC_MAX_PHYS][32];
     int64_t ptp_time_offset_ns;
+    uint32_t eqos_tx_packet_count_good;
+    uint32_t eqos_rx_packets_count_good_bad;
 } NPCMGMACState;
 
 #define TYPE_NPCM_GMAC "npcm-gmac"

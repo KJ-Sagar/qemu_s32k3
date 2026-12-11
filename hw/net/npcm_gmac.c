@@ -147,6 +147,10 @@ REG32(NPCM_GMAC_PTP_STNSUR, 0x714)
 REG32(NPCM_GMAC_PTP_TAR, 0x718)
 REG32(NPCM_GMAC_PTP_TTSR, 0x71c)
 
+/* S32K3 EQOS MMC packet counters (RM 76.17.36 and 76.17.42). */
+REG32(EQOS_MMC_TX_PACKET_COUNT_GOOD, 0x768)
+REG32(EQOS_MMC_RX_PACKETS_COUNT_GOOD_BAD, 0x780)
+
 /* Register Fields */
 #define EQOS_MDIO_ADDRESS_GB               BIT(0)
 #define EQOS_MDIO_ADDRESS_C45E             BIT(1)
@@ -289,6 +293,8 @@ static void npcm_gmac_soft_reset(NPCMGMACState *gmac)
         gmac->regs[R_EQOS_DMA_CH0_CURRENT_APP_RXDESC] = 0;
     }
     gmac->ptp_time_offset_ns = 0;
+    gmac->eqos_tx_packet_count_good = 0;
+    gmac->eqos_rx_packets_count_good_bad = 0;
     if (gmac->s32k3_mode) {
         /* IEEE 802.3 Clause 45 common identification/status defaults. */
         for (unsigned phy = 0; phy < NPCM_GMAC_MAX_PHYS; phy++) {
@@ -1149,6 +1155,9 @@ eqos_receive:
 
         memcpy(rx_frame, buf, len);
         memcpy(rx_frame + len, &fcs, ETH_FCS_LEN);
+        if (gmac->s32k3_mode) {
+            gmac->eqos_rx_packets_count_good_bad++;
+        }
 
         while (remaining) {
             struct NPCMGMACRxDesc desc;
@@ -1397,7 +1406,8 @@ static void gmac_try_send_next_packet(NPCMGMACState *gmac)
             uint16_t length = prev_buf_size;
             net_checksum_calculate(tx_send_buffer, length, csum);
             if (gmac->regs[R_NPCM_GMAC_MAC_CONFIG] &
-                NPCM_GMAC_MAC_CONFIG_LOOPBACK) {
+                (NPCM_GMAC_MAC_CONFIG_LOOPBACK | BIT(12))) {
+                gmac->eqos_tx_packet_count_good++;
                 gmac_send_packet(gmac, tx_send_buffer, length);
                 trace_npcm_gmac_packet_received(DEVICE(gmac)->canonical_path,
                                                 length);
@@ -1573,6 +1583,10 @@ static void eqos_try_send_packets(NPCMGMACState *gmac, unsigned channel)
             } else if (frame_length) {
                 net_checksum_calculate(tx_packet->data, frame_length,
                                        tx_csum);
+                if (gmac->s32k3_mode &&
+                    (gmac->regs[R_NPCM_GMAC_MAC_CONFIG] & BIT(12))) {
+                    gmac->eqos_tx_packet_count_good++;
+                }
                 gmac_send_packet(gmac, tx_packet->data, frame_length);
                 trace_npcm_gmac_packet_sent(DEVICE(gmac)->canonical_path,
                                             frame_length);
@@ -1702,6 +1716,13 @@ static uint64_t npcm_gmac_read(void *opaque, hwaddr offset, unsigned size)
     case A_NPCM_GMAC_PTP_TTSR:
         gmac_set_ptp_time_regs(gmac);
         v = gmac->regs[offset / sizeof(uint32_t)];
+        break;
+
+    case A_EQOS_MMC_TX_PACKET_COUNT_GOOD:
+        v = gmac->s32k3_mode ? gmac->eqos_tx_packet_count_good : 0;
+        break;
+    case A_EQOS_MMC_RX_PACKETS_COUNT_GOOD_BAD:
+        v = gmac->s32k3_mode ? gmac->eqos_rx_packets_count_good_bad : 0;
         break;
 
     default:
