@@ -923,6 +923,35 @@ static bool gmac_addr_in_slots(NPCMGMACState *gmac, const uint8_t *addr)
     return false;
 }
 
+static uint16_t gmac_eqos_checksum_no_pseudo(const uint8_t *data, size_t len)
+{
+    uint32_t sum = 0;
+    while (len > 1) {
+        sum += ((uint16_t)data[0] << 8) | data[1];
+        data += 2;
+        len -= 2;
+    }
+    if (len) sum += (uint16_t)data[0] << 8;
+    while (sum >> 16) sum = (sum & 0xffff) + (sum >> 16);
+    return ~sum;
+}
+
+static void gmac_eqos_tx_no_pseudo_checksum(GByteArray *packet)
+{
+    uint8_t *data = packet->data;
+    size_t l2 = (data[12] == 0x81 && data[13] == 0) ||
+                (data[12] == 0x88 && data[13] == 0) ? 18 : 14;
+    size_t ihl = (data[l2] & 0xf) * 4;
+    size_t transport = l2 + ihl;
+    uint16_t ip_len = ((uint16_t)data[l2 + 2] << 8) | data[l2 + 3];
+    size_t length = ip_len - ihl;
+    if (transport + length > packet->len || length < 8) return;
+    data[transport + 2] = data[transport + 3] = 0;
+    uint16_t checksum = gmac_eqos_checksum_no_pseudo(data + transport, length);
+    data[transport + 2] = checksum >> 8;
+    data[transport + 3] = checksum;
+}
+
 static void gmac_eqos_tx_vlan(NPCMGMACState *gmac, GByteArray *packet,
                                uint32_t tdes2)
 {
@@ -1818,6 +1847,7 @@ static void eqos_try_send_packets(NPCMGMACState *gmac, unsigned channel)
 
     g_autoptr(GByteArray) tx_packet = g_byte_array_new();
     int tx_csum = 0;
+    int tx_cic = 0;
     while (desc_addr != tail_addr) {
         if (desc_addr == ring_end && tail_addr != ring_end) {
             desc_addr = list_addr;
@@ -1863,6 +1893,7 @@ static void eqos_try_send_packets(NPCMGMACState *gmac, unsigned channel)
                     extract32(desc.tdes3, EQOS_TDES3_CIC_SHIFT,
                               EQOS_TDES3_CIC_MASK);
 
+                tx_cic = checksum_control;
                 if (checksum_control) {
                     tx_csum |= CSUM_IP;
                 }
@@ -1906,6 +1937,9 @@ static void eqos_try_send_packets(NPCMGMACState *gmac, unsigned channel)
             } else if (frame_length) {
                 net_checksum_calculate(tx_packet->data, frame_length,
                                        tx_csum);
+                if (gmac->s32k3_mode && tx_cic == 2) {
+                    gmac_eqos_tx_no_pseudo_checksum(tx_packet);
+                }
                 if (gmac->s32k3_mode) {
                     gmac_eqos_tx_vlan(gmac, tx_packet, desc.tdes2);
                     frame_length = tx_packet->len;

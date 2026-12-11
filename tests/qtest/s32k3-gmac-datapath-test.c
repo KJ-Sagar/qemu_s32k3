@@ -112,11 +112,11 @@ static void rx_setup(QTestState *q)
 }
 
 static void tx_setup(QTestState *q, const uint8_t *frame, size_t len,
-                     uint32_t tdes2)
+                     uint32_t tdes2, uint32_t tdes3_extra)
 {
     uint32_t d[4] = { cpu_to_le32(TX_BUF_BASE), 0,
-                      cpu_to_le32(tdes2 | BIT(31) | len),
-                      cpu_to_le32(OWN | FD | LD | len) };
+                      cpu_to_le32(tdes2 | len),
+                      cpu_to_le32(OWN | FD | LD | len | tdes3_extra) };
     qtest_memwrite(q, TX_DESC_BASE, d, sizeof(d));
     qtest_memwrite(q, TX_BUF_BASE, frame, len);
     qtest_writel(q, BASE + MAC_CONFIG, BIT(1));
@@ -143,7 +143,7 @@ static void test_sanity(const void *opaque)
     g_assert_cmphex(wait_rx(q, RX_DESC_BASE), ==, FD | LD | (sizeof(plain_frame) + 4));
     qtest_memread(q, RX_BUF_BASE, rx, sizeof(rx));
     g_assert_cmpmem(rx, sizeof(plain_frame), plain_frame, sizeof(plain_frame));
-    tx_setup(q, plain_frame, sizeof(plain_frame), 0);
+    tx_setup(q, plain_frame, sizeof(plain_frame), 0, 0);
     receive_frame(peer, tx, sizeof(tx));
     g_assert_cmpmem(tx, sizeof(tx), plain_frame, sizeof(plain_frame));
     qtest_quit(q);
@@ -244,7 +244,7 @@ static void test_vlan_tx_real(const void *opaque)
         qtest_writel(q, BASE + VLAN_INCL, 0x1234 | (op == 3 ? BIT(19) : 0));
         const uint8_t *src = (op == 1 || op == 3) ? tagged : plain;
         size_t want = op == 1 ? 56 : (op == 3 ? 60 : 64);
-        tx_setup(q, src, 60, op << 14);
+        tx_setup(q, src, 60, op << 14, 0);
         receive_frame(peer, out, want);
         if (op == 1) g_assert_cmphex(out[12] << 8 | out[13], ==, 0x0800);
         else { g_assert_cmphex(out[12] << 8 | out[13], ==,
@@ -274,16 +274,57 @@ static void test_checksum_rx_real(const void *opaque)
     }
 }
 
+static uint16_t checksum_no_pseudo(const uint8_t *p, size_t n)
+{
+    uint32_t sum = 0;
+    while (n > 1) { sum += ((uint16_t)p[0] << 8) | p[1]; p += 2; n -= 2; }
+    if (n) sum += (uint16_t)p[0] << 8;
+    while (sum >> 16) sum = (sum & 0xffff) + (sum >> 16);
+    return ~sum;
+}
+
 static void test_checksum_tx_real(const void *opaque)
 {
     uint8_t f[60], out[64];
-    make_ipv4(f, 17, false);
-    for (int cic = 1; cic <= 3; cic++) {
-        int peer; QTestState *q = start(opaque, &peer);
-        tx_setup(q, f, sizeof(f), (uint32_t)cic << CIC_SHIFT);
-        receive_frame(peer, out, sizeof(f));
-        g_assert_cmphex(out[12] << 8 | out[13], ==, 0x0800);
-        qtest_quit(q); close(peer);
+    for (int proto = 6; proto <= 17; proto += 11) {
+        make_ipv4(f, proto, false);
+        size_t l4_len = 26;
+        f[24] = f[25] = 0;
+        size_t l4_sum = proto == 6 ? 50 : 40;
+        f[l4_sum] = f[l4_sum + 1] = 0;
+        for (int cic = 0; cic <= 3; cic++) {
+            int peer; QTestState *q = start(opaque, &peer);
+            tx_setup(q, f, sizeof(f), 0, (uint32_t)cic << CIC_SHIFT);
+            receive_frame(peer, out, sizeof(f));
+            g_assert_cmphex(out[12] << 8 | out[13], ==, 0x0800);
+            if (cic == 0) {
+                g_assert_cmphex(out[24] << 8 | out[25], ==, 0);
+                g_assert_cmphex(out[l4_sum] << 8 | out[l4_sum + 1], ==, 0);
+            } else {
+                uint16_t got_ip = (out[24] << 8) | out[25];
+                out[24] = out[25] = 0;
+                g_assert_cmphex(got_ip, ==, fold_csum(out + 14, 20));
+                if (cic == 1) {
+                    g_assert_cmphex(out[l4_sum] << 8 | out[l4_sum + 1], ==, 0);
+                } else {
+                    uint16_t got_l4 = (out[l4_sum] << 8) | out[l4_sum + 1];
+                    out[l4_sum] = out[l4_sum + 1] = 0;
+                    uint16_t expected = checksum_no_pseudo(out + 34, l4_len);
+                    if (cic == 3) {
+                        uint32_t sum = ((uint16_t)out[26] << 8) | out[27];
+                        sum += ((uint16_t)out[28] << 8) | out[29];
+                        sum += ((uint16_t)out[30] << 8) | out[31];
+                        sum += ((uint16_t)out[32] << 8) | out[33];
+                        sum += proto + l4_len;
+                        sum += checksum_no_pseudo(out + 34, l4_len);
+                        while (sum >> 16) sum = (sum & 0xffff) + (sum >> 16);
+                        expected = ~sum;
+                    }
+                    g_assert_cmphex(got_l4, ==, expected);
+                }
+            }
+            qtest_quit(q); close(peer);
+        }
     }
 }
 
