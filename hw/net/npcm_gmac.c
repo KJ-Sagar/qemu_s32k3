@@ -100,6 +100,11 @@ REG32(EQOS_MAC_EXT_CONFIG, 0x4)
 REG32(EQOS_MAC_INTERRUPT_STATUS, 0xac)
 REG32(EQOS_MAC_INTERRUPT_ENABLE, 0xb4)
 REG32(EQOS_MAC_PHYIF_STATUS, 0xf8)
+REG32(EQOS_MAC_VLAN_TAG_CTRL, 0x50)
+REG32(EQOS_MAC_VLAN_TAG_FILTER0, 0x54)
+REG32(EQOS_MAC_VLAN_HASH_TABLE, 0x58)
+REG32(EQOS_MAC_VLAN_INCL, 0x60)
+REG32(EQOS_MAC_INNER_VLAN_INCL, 0x64)
 REG32(EQOS_MAC_PACKET_FILTER, 0x8)
 REG32(EQOS_MAC_HASH_TABLE0, 0x10)
 REG32(EQOS_MAC_RXQ_CONTROL0, 0x0a0)
@@ -230,6 +235,24 @@ static unsigned eqos_dma_channel_from_offset(hwaddr offset)
 #define EQOS_RDES3_LD                       BIT(28)
 #define EQOS_RDES3_PACKET_LEN_MASK          0x7fff
 #define EQOS_RDES3_ES                       BIT(15)
+#define EQOS_RDES3_RS0V                     BIT(25)
+#define EQOS_RDES1_IPCE                     BIT(7)
+#define EQOS_RDES1_IPCB                     BIT(6)
+#define EQOS_RDES1_IPV6                     BIT(5)
+#define EQOS_RDES1_IPV4                     BIT(4)
+#define EQOS_RDES1_IPHE                     BIT(3)
+#define EQOS_RDES2_VTIR_SHIFT               14
+#define EQOS_RDES2_VTIR_MASK                0x3
+#define EQOS_VLAN_EVLS_SHIFT                21
+#define EQOS_VLAN_ERIVLT                    BIT(27)
+#define EQOS_VLAN_EDVLP                     BIT(26)
+#define EQOS_VLAN_VTHM                      BIT(25)
+#define EQOS_VLAN_EVLRXS                    BIT(24)
+#define EQOS_VLAN_EIVLS_SHIFT               28
+#define EQOS_VLAN_EIVLRXS                   BIT(31)
+#define EQOS_VLAN_VTIM                      BIT(17)
+#define EQOS_VLAN_ETV                       BIT(16)
+#define EQOS_VLAN_ERSVLM                    BIT(19)
 
 #define EQOS_DMA_STATUS_TI                  BIT(0)
 #define EQOS_DMA_STATUS_TPS                 BIT(1)
@@ -900,6 +923,129 @@ static bool gmac_addr_in_slots(NPCMGMACState *gmac, const uint8_t *addr)
     return false;
 }
 
+static void gmac_eqos_tx_vlan(NPCMGMACState *gmac, GByteArray *packet,
+                               uint32_t tdes2)
+{
+    uint32_t incl = gmac->regs[R_EQOS_MAC_VLAN_INCL];
+    uint32_t mode = extract32(tdes2, EQOS_RDES2_VTIR_SHIFT, 2);
+    uint16_t tag;
+    uint8_t type[2];
+    size_t pos = ETH_ALEN * 2;
+
+    if (!mode || packet->len < pos) {
+        return;
+    }
+    if (incl & BIT(20)) {
+        tag = tdes2 >> 16;
+    } else {
+        tag = incl & 0xffff;
+    }
+    type[0] = (incl & BIT(19)) ? 0x88 : 0x81;
+    type[1] = (incl & BIT(19)) ? 0xa8 : 0x00;
+    if (mode == 1) {
+        if (packet->len >= pos + 4 &&
+            (((packet->data[pos] << 8) | packet->data[pos + 1]) == 0x8100 ||
+             ((packet->data[pos] << 8) | packet->data[pos + 1]) == 0x88a8)) {
+            g_byte_array_remove_range(packet, pos, 4);
+        }
+    } else if (mode == 2) {
+        g_byte_array_set_size(packet, packet->len + 4);
+        memmove(packet->data + pos + 4, packet->data + pos,
+                packet->len - pos - 4);
+        memcpy(packet->data + pos, type, 2);
+        packet->data[pos + 2] = tag >> 8;
+        packet->data[pos + 3] = tag;
+    } else if (mode == 3 && packet->len >= pos + 4 &&
+               (((packet->data[pos] << 8) | packet->data[pos + 1]) == 0x8100 ||
+                ((packet->data[pos] << 8) | packet->data[pos + 1]) == 0x88a8)) {
+        memcpy(packet->data + pos, type, 2);
+        packet->data[pos + 2] = tag >> 8;
+        packet->data[pos + 3] = tag;
+    }
+}
+
+static uint32_t gmac_vlan_hash(const uint8_t *tag)
+{
+    uint32_t crc = 0xffffffffu;
+    for (unsigned i = 0; i < 2; i++) {
+        crc ^= tag[i];
+        for (unsigned bit = 0; bit < 8; bit++) {
+            crc = (crc & 1) ? (crc >> 1) ^ 0xedb88320u : crc >> 1;
+        }
+    }
+    return ~crc;
+}
+
+static uint32_t gmac_eqos_rx_checksum(NPCMGMACState *gmac,
+                                        const uint8_t *frame, size_t len,
+                                        bool *bad)
+{
+    uint32_t status = 0;
+    size_t ipoff = ETH_HLEN;
+
+    *bad = false;
+    if (!(gmac->regs[R_NPCM_GMAC_MAC_CONFIG] & BIT(12)) || len < ipoff + 20) {
+        return status;
+    }
+    if ((frame[12] << 8 | frame[13]) != ETH_P_IP) {
+        if ((frame[12] << 8 | frame[13]) == ETH_P_IPV6 && len >= ipoff + 40) {
+            status |= EQOS_RDES1_IPV6;
+        }
+        return status;
+    }
+    status |= EQOS_RDES1_IPV4;
+    unsigned ihl = (frame[ipoff] & 0xf) * 4;
+    if ((frame[ipoff] >> 4) != 4 || ihl < 20 || len < ipoff + ihl) {
+        return status | EQOS_RDES1_IPHE;
+    }
+    if (net_checksum_finish(net_checksum_add(ihl, (uint8_t *)frame + ipoff))) {
+        status |= EQOS_RDES1_IPHE;
+        *bad = true;
+    }
+    unsigned proto = frame[ipoff + 9];
+    size_t l4 = ipoff + ihl;
+    if ((proto == IPPROTO_TCP || proto == IPPROTO_UDP || proto == IPPROTO_ICMP) &&
+        len >= l4 + 8) {
+        size_t plen = ((frame[ipoff + 2] << 8) | frame[ipoff + 3]) - ihl;
+        if (plen <= len - l4 && proto != IPPROTO_ICMP) {
+            uint32_t sum = net_checksum_add(4, (uint8_t *)frame + ipoff + 12);
+            sum += net_checksum_add(plen, (uint8_t *)frame + l4);
+            if (net_checksum_finish(sum)) {
+                status |= EQOS_RDES1_IPCE;
+                *bad = true;
+            }
+        }
+        status |= (proto == IPPROTO_TCP) ? 1 : (proto == IPPROTO_UDP) ? 2 : 3;
+    }
+    return status;
+}
+
+static bool gmac_vlan_allowed(NPCMGMACState *gmac, const uint8_t *frame,
+                              size_t len)
+{
+    uint32_t ctrl = gmac->regs[R_EQOS_MAC_VLAN_TAG_CTRL];
+    uint16_t tag;
+    bool tagged;
+    bool matched = true;
+
+    if (!gmac->s32k3_mode || len < ETH_HLEN + 4) {
+        return true;
+    }
+    tagged = ((frame[12] << 8) | frame[13]) == 0x8100 ||
+             ((frame[12] << 8) | frame[13]) == 0x88a8;
+    if (!tagged || !(ctrl & (EQOS_VLAN_ERIVLT | EQOS_VLAN_VTHM)) ) {
+        return true;
+    }
+    tag = (frame[14] << 8) | frame[15];
+    if (ctrl & EQOS_VLAN_VTHM) {
+        uint32_t hash = gmac_vlan_hash(frame + 14) >> 28;
+        matched = !!(gmac->regs[R_EQOS_MAC_VLAN_HASH_TABLE] & BIT(hash));
+    } else {
+        matched = (tag & 0xfff) == (gmac->regs[R_EQOS_MAC_VLAN_TAG_FILTER0] & 0xfff);
+    }
+    return ctrl & EQOS_VLAN_VTIM ? !matched : matched;
+}
+
 static bool gmac_rx_frame_allowed(NPCMGMACState *gmac, const uint8_t *frame,
                                  size_t len)
 {
@@ -909,6 +1055,10 @@ static bool gmac_rx_frame_allowed(NPCMGMACState *gmac, const uint8_t *frame,
     bool is_multicast;
 
     if (len < ETH_ALEN) {
+        return false;
+    }
+
+    if (!gmac_vlan_allowed(gmac, frame, len)) {
         return false;
     }
 
@@ -1260,9 +1410,17 @@ eqos_receive:
             extract32(rx_control2, 17, 7);
         uint32_t buffer2_size = rx_buffer_size;
         g_autofree uint8_t *rx_frame = g_malloc(len + ETH_FCS_LEN);
-        uint32_t fcs = cpu_to_le32(~net_crc32_le(buf, len));
-        size_t frame_length = len + ETH_FCS_LEN;
-        size_t remaining = frame_length;
+        uint32_t fcs;
+        size_t input_len = len;
+        g_autofree uint8_t *input_frame = NULL;
+        const uint8_t *input = buf;
+        uint32_t vlan_ctrl = gmac->regs[R_EQOS_MAC_VLAN_TAG_CTRL];
+        uint16_t rx_outer_vlan = 0;
+        bool rx_vlan = input_len >= ETH_HLEN + 4 &&
+            (((buf[12] << 8) | buf[13]) == 0x8100 ||
+             ((buf[12] << 8) | buf[13]) == 0x88a8);
+        size_t frame_length;
+        size_t remaining;
         size_t frame_offset = 0;
         bool first_descriptor = true;
         bool interrupt_on_completion = false;
@@ -1293,8 +1451,21 @@ eqos_receive:
             return len;
         }
 
-        memcpy(rx_frame, buf, len);
-        memcpy(rx_frame + len, &fcs, ETH_FCS_LEN);
+        if (rx_vlan) {
+            rx_outer_vlan = (buf[14] << 8) | buf[15];
+        }
+        if ((vlan_ctrl >> EQOS_VLAN_EVLS_SHIFT & 3) == 3 && rx_vlan) {
+            input_frame = g_malloc(input_len - 4);
+            memcpy(input_frame, buf, 12);
+            memcpy(input_frame + 12, buf + 16, input_len - 16);
+            input = input_frame;
+            input_len -= 4;
+        }
+        frame_length = input_len + ETH_FCS_LEN;
+        fcs = cpu_to_le32(~net_crc32_le(input, input_len));
+        remaining = frame_length;
+        memcpy(rx_frame, input, input_len);
+        memcpy(rx_frame + input_len, &fcs, ETH_FCS_LEN);
         if (gmac->s32k3_mode) {
             gmac->eqos_rx_packets_count_good_bad++;
         }
@@ -1396,9 +1567,24 @@ eqos_receive:
             desc.rdes2 = 0;
             desc.rdes3 = first_descriptor ? EQOS_RDES3_FD : 0;
             if (!remaining) {
+                bool checksum_bad;
+                uint32_t checksum_status = gmac_eqos_rx_checksum(gmac, input,
+                                                                   input_len,
+                                                                   &checksum_bad);
+                desc.rdes1 = checksum_status;
+                if (checksum_bad && !(gmac->regs[R_NPCM_GMAC_MAC_CONFIG] & BIT(6))) {
+                    desc.rdes3 |= EQOS_RDES3_ES;
+                }
                 desc.rdes3 |= EQOS_RDES3_LD |
                               (frame_length &
                                EQOS_RDES3_PACKET_LEN_MASK);
+                if (input_len >= ETH_HLEN + 4 &&
+                    (((input[12] << 8) | input[13]) == 0x8100 ||
+                     ((input[12] << 8) | input[13]) == 0x88a8) &&
+                    (vlan_ctrl & EQOS_VLAN_EVLRXS)) {
+                    desc.rdes0 = rx_outer_vlan;
+                    desc.rdes3 |= EQOS_RDES3_RS0V;
+                }
             }
             if (gmac_write_rx_desc(desc_addr, &desc)) {
                 gmac->regs[R_EQOS_DMA_CH0_STATUS] |= EQOS_DMA_STATUS_FBE;
@@ -1723,6 +1909,10 @@ static void eqos_try_send_packets(NPCMGMACState *gmac, unsigned channel)
             } else if (frame_length) {
                 net_checksum_calculate(tx_packet->data, frame_length,
                                        tx_csum);
+                if (gmac->s32k3_mode) {
+                    gmac_eqos_tx_vlan(gmac, tx_packet, desc.tdes2);
+                    frame_length = tx_packet->len;
+                }
                 if (gmac->s32k3_mode &&
                     (gmac->regs[R_NPCM_GMAC_MAC_CONFIG] & BIT(12))) {
                     gmac->eqos_tx_packet_count_good++;
