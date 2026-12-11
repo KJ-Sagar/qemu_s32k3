@@ -55,19 +55,11 @@ CHECKS: dict[str, dict[str, dict]] = {
         },
     },
     "s32k389": {
-        # KNOWN GAP (regression from the FlexCAN rewrite, cause not fully
-        # isolated): the example passed with the old model, which never raised
-        # an interrupt.  The new loopback model raises FlexCAN0 IRQ 110 on
-        # core 0, but core 0's VTOR still points at the flash vector table
-        # (ROM, so IntCtrl_Ip_InstallHandler cannot install the handler) and
-        # the IRQ lands in undefined_handler.  The four cores run the same
-        # startup in parallel and only some reach SET_VTOR_TCM; S32K388
-        # (single core) is unaffected.
+        # Cores 1-3 are held in reset until released (IVT boot config / MC_ME),
+        # so core 0 runs the startup alone, as on silicon.
         "FlexCAN_Ip_Example_S32K389.elf": {
             "end": END, "seconds": 10,
             "vars": {"u8TxConfirmCnt": ("==", 10, 1), "bTxFlag": ("==", 1, 1)},
-            "known_gap": "FlexCAN IRQ on core 0 before its VTOR is in RAM "
-                         "(multi-core startup race)",
         },
         # KNOWN GAP (GMAC model untouched this session; not compared with older builds): after TX the example polls the
         # RX-broadcast-good counter (Gmac_Ip_GetCounter 0x714+) and never sees

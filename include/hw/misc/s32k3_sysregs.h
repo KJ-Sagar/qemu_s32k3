@@ -33,6 +33,14 @@ typedef enum S32K3SysRegsModule {
 #define S32K3_SYSREGS_SIZE        0x4000
 #define S32K3_SYSREGS_MAX_WORDS   (S32K3_SYSREGS_SIZE / 4)
 #define S32K3_MSCM_NUM_IRSPRC     240
+#define S32K3_ME_NUM_CORES        6
+
+/* DCM_GPR registers used by the core cluster */
+#define S32K3_DCM_DCMROD3         0x208   /* bit3/4: CM7 RCCU1/2 alarm */
+#define S32K3_DCM_DCMROD3_RCCU1   BIT(3)
+#define S32K3_DCM_DCMROF19        0x348   /* bit29: LOCKSTEP_EN */
+#define S32K3_DCM_DCMROF19_LOCK   BIT(29)
+#define S32K3_DCM_DCMRWF4         0x60c   /* bits 17..20: CM7_0..3 CPUWAIT */
 
 /* Chip-level base addresses; identical on S32K388 and S32K389 (memory map). */
 #define S32K3_MSCM_BASE_ADDR        0x40260000
@@ -56,9 +64,17 @@ struct S32K3SysRegsState {
     qemu_irq irq;
 
     uint32_t module;                 /* S32K3SysRegsModule */
-    uint32_t cpxcfg2;                /* MSCM: DTCMSZ/ITCMSZ word (0 = leave) */
     uint32_t irsprc_reset;           /* MSCM: IRSPRCn reset value (RM: 0xF) */
     S32K3SysRegsState *rgm;          /* MC_ME link: where to log resets */
+    bool lockstep;                   /* MSCM/DCM: CM7_0+CM7_1 in lockstep */
+
+    /*
+     * MC_ME: "core-cce" line n follows PRTN0_COREn_PCONF[CCE] when the key
+     * sequence latches it (n = MC_ME core index 0..5).  DCM: "cpuwait" line c
+     * follows DCMRWF4[CM7_c_CPUW] (c = 0..3).
+     */
+    qemu_irq me_core_cce[S32K3_ME_NUM_CORES];
+    qemu_irq cpuwait[4];
 
     uint32_t regs[S32K3_SYSREGS_MAX_WORDS];
 
@@ -94,6 +110,12 @@ struct S32K3SysRegsState {
 
 /* Record a software reset in MC_RGM (called by MC_ME before it resets). */
 void s32k3_sysregs_rgm_note_reset(S32K3SysRegsState *rgm, bool destructive);
+
+/* MC_ME PRTN0_COREn_ADDR (boot address of MC_ME core @n, 0..5). */
+uint32_t s32k3_sysregs_me_core_addr(S32K3SysRegsState *me, unsigned n);
+
+/* DCM: latch a CM7 RCCU lockstep-compare alarm (@n = 1 or 2) in DCMROD3. */
+void s32k3_sysregs_dcm_set_rccu_alarm(S32K3SysRegsState *dcm, unsigned n);
 
 /* MSCM interrupt routing: is IRQ n enabled for core (0..3)? */
 bool s32k3_mscm_irq_routed(S32K3SysRegsState *mscm, unsigned irq,

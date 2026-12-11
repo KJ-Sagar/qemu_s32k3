@@ -115,8 +115,9 @@ static void test_memory_region_boundaries(void)
         uint32_t base;
         uint32_t size;
     } ram_regions[] = {
-        { 0x00000000, 0x00010000 }, { 0x20000000, 0x0001f000 },
-        { 0x2001f000, 0x00001000 }, { 0x20400000, 0x00010000 },
+        { 0x00000000, 0x00008000 }, { 0x20000000, 0x00010000 },
+        { 0x11000000, 0x00008000 }, { 0x21000000, 0x00010000 },
+        { 0x20400000, 0x00010000 },
         { 0x20410000, 0x00030000 }, { 0x20440000, 0x00040000 },
         { 0x20480000, 0x00040000 },
     };
@@ -174,6 +175,11 @@ static void test_memory_region_boundaries(void)
         g_assert_cmphex(qtest_readb(qts, start), ==, start_value);
         g_assert_cmphex(qtest_readb(qts, end), ==, end_value);
     }
+    /* The decoupled TCMs end at 32 KB (ITCM) / 64 KB (DTCM): RM 7.6.3.7. */
+    qtest_writeb(qts, 0x00008000, 0x5a);
+    g_assert_cmphex(qtest_readb(qts, 0x00008000), ==, 0);
+    qtest_writeb(qts, 0x20010000, 0x5a);
+    g_assert_cmphex(qtest_readb(qts, 0x20010000), ==, 0);
     /* SRAM ends at 0x204c0000 (3 x 256 KB); the S32K389-only SRAM3 is absent. */
     qtest_writeb(qts, 0x204c0000, 0x5a);
     g_assert_cmphex(qtest_readb(qts, 0x204c0000), ==, 0);

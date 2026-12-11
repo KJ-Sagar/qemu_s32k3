@@ -52,8 +52,8 @@ static void test_mscm(void)
     /* Core 0 is the only CPU doing qtest accesses: CPXNUM == 0. */
     g_assert_cmphex(qtest_readl(qts, MSCM_BASE + 0x04), ==, 0);
 
-    /* IRSPRCn: 16-bit registers, reset 0xF, LOCK bit 15 freezes them. */
-    g_assert_cmphex(qtest_readw(qts, MSCM_BASE + 0x880 + 2 * 10), ==, 0xf);
+    /* IRSPRCn: 16-bit registers, reset 0x1 (core 0 only, see cluster), LOCK bit 15 freezes them. */
+    g_assert_cmphex(qtest_readw(qts, MSCM_BASE + 0x880 + 2 * 10), ==, 0x1);
     qtest_writew(qts, MSCM_BASE + 0x880 + 2 * 10, 0x0001);
     g_assert_cmphex(qtest_readw(qts, MSCM_BASE + 0x880 + 2 * 10), ==, 0x1);
     qtest_writew(qts, MSCM_BASE + 0x880 + 2 * 10, 0x8003);
@@ -61,7 +61,7 @@ static void test_mscm(void)
     qtest_writew(qts, MSCM_BASE + 0x880 + 2 * 10, 0x000f);
     g_assert_cmphex(qtest_readw(qts, MSCM_BASE + 0x880 + 2 * 10), ==, 0x8003);
     /* Neighbour untouched. */
-    g_assert_cmphex(qtest_readw(qts, MSCM_BASE + 0x880 + 2 * 11), ==, 0xf);
+    g_assert_cmphex(qtest_readw(qts, MSCM_BASE + 0x880 + 2 * 11), ==, 0x1);
     qtest_quit(qts);
 }
 

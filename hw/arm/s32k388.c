@@ -9,6 +9,7 @@
 #include "hw/core/qdev.h"
 #include "hw/core/sysbus.h"
 #include "hw/arm/s32k388.h"
+#include "hw/arm/s32k3_cluster.h"
 #include "hw/char/s32k3_uart.h"
 #include "hw/net/s32k3_flexcan.h"
 #include "hw/char/s32k3_flexio_uart.h"
@@ -100,12 +101,12 @@ static const MemoryRegionOps s32k388_clkgen_ops = {
 
 /* Instantiate one s32k3-sysregs block (MSCM/MC_RGM/DCM/RTC/SXOSC/MC_ME/...). */
 static DeviceState *s32k388_new_sysregs(unsigned module, hwaddr base,
-                                        DeviceState *rgm, uint32_t cpxcfg2)
+                                        DeviceState *rgm)
 {
     DeviceState *dev = qdev_new(TYPE_S32K3_SYSREGS);
 
     qdev_prop_set_uint32(dev, "module", module);
-    qdev_prop_set_uint32(dev, "cpxcfg2", cpxcfg2);
+    qdev_prop_set_bit(dev, "lockstep", S32K388(qdev_get_machine())->cl.lockstep);
     if (rgm) {
         object_property_set_link(OBJECT(dev), "rgm", OBJECT(rgm),
                                  &error_abort);
@@ -119,21 +120,19 @@ static void s32k388_init_system_blocks(S32K388State *s, ARMv7MState *armv7m)
 {
     DeviceState *rgm, *rtc;
 
-    /* MSCM CPxCFG2: DTCMSZ=9 (128 KB), ITCMSZ=8 (64 KB) */
-    s->mscm_dev = s32k388_new_sysregs(S32K3_SYSREGS_MSCM, S32K3_MSCM_BASE,
-                                      NULL, 0x09080000);
     rgm = s32k388_new_sysregs(S32K3_SYSREGS_MC_RGM, S32K3_MC_RGM_BASE,
-                              NULL, 0);
+                              NULL);
     s->rgm_dev = rgm;
-    s32k388_new_sysregs(S32K3_SYSREGS_DCM, S32K3_DCM_BASE, NULL, 0);
-    s32k388_new_sysregs(S32K3_SYSREGS_SXOSC, S32K3_SXOSC_BASE, NULL, 0);
-    s32k388_new_sysregs(S32K3_SYSREGS_MC_ME, S32K3_MC_ME_BASE_ADDR, rgm, 0);
+    s->dcm_dev = s32k388_new_sysregs(S32K3_SYSREGS_DCM, S32K3_DCM_BASE, NULL);
+    s32k388_new_sysregs(S32K3_SYSREGS_SXOSC, S32K3_SXOSC_BASE, NULL);
+    s->me_dev = s32k388_new_sysregs(S32K3_SYSREGS_MC_ME, S32K3_MC_ME_BASE_ADDR,
+                                    rgm);
     s32k388_new_sysregs(S32K3_SYSREGS_CONFIG_GPR, S32K3_CONFIG_GPR_BASE_ADDR,
-                        NULL, 0);
-    s32k388_new_sysregs(S32K3_SYSREGS_STCU2, S32K3_STCU2_BASE_ADDR, NULL, 0);
-    rtc = s32k388_new_sysregs(S32K3_SYSREGS_RTC, S32K3_RTC_BASE, NULL, 0);
+                        NULL);
+    s32k388_new_sysregs(S32K3_SYSREGS_STCU2, S32K3_STCU2_BASE_ADDR, NULL);
+    rtc = s32k388_new_sysregs(S32K3_SYSREGS_RTC, S32K3_RTC_BASE, NULL);
     sysbus_connect_irq(SYS_BUS_DEVICE(rtc), 0,
-                       qdev_get_gpio_in(DEVICE(armv7m), S32K3_RTC_IRQ));
+                       s32k3_periph_irq(S32K3_RTC_IRQ));
 
     memory_region_init_io(&s->clkgen_stub, NULL, &s32k388_clkgen_ops, s,
                           "s32k388.clkgen_stub", S32K3_CLKGEN_STUB_SIZE);
@@ -177,7 +176,7 @@ static bool s32k388_realize_sysbus_device(DeviceState *dev,
     sysbus_mmio_map_overlap(SYS_BUS_DEVICE(dev), 0, base, 1);
     if (irq >= 0) {
         sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0,
-                           qdev_get_gpio_in(DEVICE(armv7m), irq));
+                           s32k3_periph_irq(irq));
     }
 
     return true;
@@ -197,7 +196,7 @@ static void s32k388_init_siul2(S32K388State *s, ARMv7MState *armv7m)
     /* SIUL IRQ0..3 are NVIC 53..56 on S32K388 (interrupt map workbook). */
     for (i = 0; i < S32K3_SIUL2_NUM_IRQS; i++) {
         sysbus_connect_irq(SYS_BUS_DEVICE(dev), i,
-                           qdev_get_gpio_in(DEVICE(armv7m),
+                           s32k3_periph_irq(
                                             S32K3_SIUL2_IRQ0 + i));
     }
 }
@@ -218,9 +217,9 @@ static void s32k388_init_flash_ctrl(S32K388State *s, ARMv7MState *armv7m)
     sysbus_mmio_map_overlap(SYS_BUS_DEVICE(dev), 2, S32K389_PFC0_ALT_BASE, 1);
     sysbus_mmio_map_overlap(SYS_BUS_DEVICE(dev), 4, S32K389_ERM0_BASE, 1);
     sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0,
-                       qdev_get_gpio_in(DEVICE(armv7m), S32K389_ERM_SINGLE_IRQ));
+                       s32k3_periph_irq(S32K389_ERM_SINGLE_IRQ));
     sysbus_connect_irq(SYS_BUS_DEVICE(dev), 1,
-                       qdev_get_gpio_in(DEVICE(armv7m), S32K389_ERM_MULTI_IRQ));
+                       s32k3_periph_irq(S32K389_ERM_MULTI_IRQ));
 }
 
 static void s32k388_init_flexcan(S32K388State *s, ARMv7MState *armv7m) {
@@ -277,11 +276,11 @@ static void s32k388_init_flexcan(S32K388State *s, ARMv7MState *armv7m) {
         }
 
         sysbus_mmio_map_overlap(SYS_BUS_DEVICE(dev), 0, flexcan_bases[i], 1);
-        sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0, qdev_get_gpio_in(DEVICE(armv7m), flexcan_mb_irq[i]));
+        sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0, s32k3_periph_irq(flexcan_mb_irq[i]));
         for (int l = 0; l < 3; l++) {
             if (flexcan_extra_irq[i][l] >= 0) {
                 sysbus_connect_irq(SYS_BUS_DEVICE(dev), 1 + l,
-                                   qdev_get_gpio_in(DEVICE(armv7m),
+                                   s32k3_periph_irq(
                                                     flexcan_extra_irq[i][l]));
             }
         }
@@ -412,38 +411,11 @@ static void s32k388_init_edma(S32K388State *s, ARMv7MState *armv7m)
     sysbus_mmio_map(SYS_BUS_DEVICE(dev), 1, S32K3_EDMA_CH_BASE);
     for (int i = 0; i < S32K3_EDMA_NUM_CHANNELS; i++) {
         sysbus_connect_irq(SYS_BUS_DEVICE(dev), i,
-                           qdev_get_gpio_in(DEVICE(armv7m),
+                           s32k3_periph_irq(
                                             S32K3_EDMA_IRQ_BASE + i));
     }
 }
 
-/*
- * The S32K3 boot ROM locates the application through the IVT header at the
- * start of code flash: tag 0x5AA55AA5 at +0x00 and the application boot
- * (vector table) address at +0x0C.  Honour it so images whose vector table
- * is not at the default 0x402000 (e.g. 0x400100) boot correctly; otherwise
- * keep the compile-time default.
- */
-#define S32K3_IVT_TAG          0x5AA55AA5u
-#define S32K3_IVT_BOOT_PTR_OFS 0x0C
-
-static void s32k3_apply_ivt_vtor(ARMv7MState *armv7m, hwaddr flash_base,
-                                 hwaddr flash_size)
-{
-    uint32_t *ivt = rom_ptr(flash_base, 16);
-    uint32_t vtor;
-
-    if (!ivt || ldl_le_p(&ivt[0]) != S32K3_IVT_TAG) {
-        return;
-    }
-    vtor = ldl_le_p((uint8_t *)ivt + S32K3_IVT_BOOT_PTR_OFS);
-    if (vtor < flash_base || vtor >= flash_base + flash_size || (vtor & 0x7f)) {
-        return;
-    }
-    /* Read by the CPU reset handler, so setting it after realize is fine. */
-    armv7m->cpu->init_svtor = vtor;
-    armv7m->cpu->init_nsvtor = vtor;
-}
 
 static void s32k388_init_gmac(S32K388State *s, MachineState *machine)
 {
@@ -488,16 +460,16 @@ static void s32k388_init_gmac(S32K388State *s, MachineState *machine)
         sysbus_mmio_map_overlap(SYS_BUS_DEVICE(&s->gmac[i]), 0,
                                 gmac_bases[i], 1);
         sysbus_connect_irq(SYS_BUS_DEVICE(&s->gmac[i]), 0,
-                           qdev_get_gpio_in(DEVICE(&s->armv7m),
+                           s32k3_periph_irq(
                                             gmac_irqs[i]));
         for (int channel = 0; channel < S32K388_GMAC_DMA_CHANNELS;
              channel++) {
             sysbus_connect_irq(SYS_BUS_DEVICE(&s->gmac[i]), channel + 1,
-                               qdev_get_gpio_in(DEVICE(&s->armv7m),
+                               s32k3_periph_irq(
                                                 gmac_tx_irqs[i][channel]));
             sysbus_connect_irq(SYS_BUS_DEVICE(&s->gmac[i]),
                                channel + 1 + S32K388_GMAC_DMA_CHANNELS,
-                               qdev_get_gpio_in(DEVICE(&s->armv7m),
+                               s32k3_periph_irq(
                                                 gmac_rx_irqs[i][channel]));
         }
     }
@@ -519,7 +491,7 @@ static void s32k388_init_qspi(S32K388State *s, ARMv7MState *armv7m)
     sysbus_mmio_map_overlap(SYS_BUS_DEVICE(dev), 0, S32K3_QSPI_BASE, 1);
     sysbus_mmio_map_overlap(SYS_BUS_DEVICE(dev), 1, S32K3_QSPI_ARDB_BASE, 1);
     sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0,
-                       qdev_get_gpio_in(DEVICE(armv7m), S32K3_QSPI_IRQ));
+                       s32k3_periph_irq(S32K3_QSPI_IRQ));
 }
 
 static void s32k388_init_sai(S32K388State *s, ARMv7MState *armv7m)
@@ -548,7 +520,6 @@ static void s32k388_init_sai(S32K388State *s, ARMv7MState *armv7m)
 
 static void s32k388_init(MachineState* machine) {
     S32K388State* s = S32K388(machine);
-    Error* error_local = NULL;
     DeviceState* dev;
     
     qemu_log_mask(CPU_LOG_INT, "Initializing S32K388\n");
@@ -558,18 +529,6 @@ static void s32k388_init(MachineState* machine) {
 
     // Initialize memory
     qemu_log_mask(CPU_LOG_INT, "Initializing memory regions\n");
-    // ITCM
-    memory_region_init_ram(&s->itcm, NULL, "S32K388.itcm", INT_ITCM_SIZE, &error_fatal);
-    memory_region_add_subregion(system_memory, INT_ITCM_BASE, &s->itcm);
-
-    // DTCM
-    memory_region_init_ram(&s->dtcm, NULL, "S32K388.dtcm", INT_DTCM_SIZE, &error_fatal);
-    memory_region_add_subregion(system_memory, INT_DTCM_BASE, &s->dtcm);
-
-    // DTCM Stack
-    memory_region_init_ram(&s->dtcm_stack, NULL, "S32K388.dtcm_stack", INT_DTCM_STACK_SIZE, &error_fatal);
-    memory_region_add_subregion(system_memory, INT_DTCM_STACK_BASE, &s->dtcm_stack);
-
     // Flash
     memory_region_init_rom(&s->C0flash, NULL, "S32K388.C0flash", INT_CODE_FLASH0_SIZE, &error_fatal);
     memory_region_add_subregion(system_memory, INT_CODE_FLASH0_BASE, &s->C0flash);
@@ -600,24 +559,11 @@ static void s32k388_init(MachineState* machine) {
     s->sysclk = clock_new(OBJECT(machine), "SYSCLK");
     clock_set_hz(s->sysclk, S32K3_SYSCLK_FREQ);
 
-    // Initialize ARM core
-    object_initialize_child(OBJECT(machine), "armv7m", &s->armv7m, TYPE_ARMV7M);
-
-    // Configure CPU
-    qdev_prop_set_string(DEVICE(&s->armv7m), "cpu-type", ARM_CPU_TYPE_NAME("cortex-m7"));
-    qdev_prop_set_uint32(DEVICE(&s->armv7m), "init-svtor", INT_CODE_FLASH0_CORE0_VTOR);
-    qdev_prop_set_uint32(DEVICE(&s->armv7m), "init-nsvtor", INT_CODE_FLASH0_CORE0_VTOR);
-    qdev_prop_set_uint32(DEVICE(&s->armv7m), "mpu-ns-regions", 0);
-    qdev_prop_set_uint32(DEVICE(&s->armv7m), "mpu-s-regions", 0);
-    qdev_prop_set_uint8(DEVICE(&s->armv7m), "num-prio-bits", 4);
-    qdev_prop_set_uint32(DEVICE(&s->armv7m), "num-irq", 240);
-
-    // Set up system connections
-    object_property_set_link(OBJECT(&s->armv7m), "memory", OBJECT(system_memory), &error_abort);
-    qdev_connect_clock_in(DEVICE(&s->armv7m), "cpuclk", s->sysclk);
-
-    // Implement system bus device
-    sysbus_realize(SYS_BUS_DEVICE(&s->armv7m), &error_local);
+    /* Four Cortex-M7 cores, per-core TCM and the MSCM interrupt router. */
+    s32k3_cluster_init(&s->cl, OBJECT(machine), system_memory, s->sysclk,
+                       INT_CODE_FLASH0_CORE0_VTOR, INT_CODE_FLASH0_BASE,
+                       FLASH_SIZE);
+    s->mscm_dev = s->cl.mscm;
 
     // Install the peripheral fallback before device windows so real models
     // can take priority over unmapped address space.
@@ -641,7 +587,7 @@ static void s32k388_init(MachineState* machine) {
             qdev_prop_set_chr(dev, "chardev", chr);
             qdev_prop_set_uint32(dev, "lpuart_id", i);
             s->lpuart[i] = dev;
-            if (!s32k388_realize_sysbus_device(dev, &s->armv7m,
+            if (!s32k388_realize_sysbus_device(dev, &s->cl.core[0],
                                                 s32k3_lpuart_bases[i],
                                                 S32K3_LPUART_IRQ_BASE + i,
                                                 name)) {
@@ -657,54 +603,88 @@ static void s32k388_init(MachineState* machine) {
     s->flexio = dev;
     s32k3_flexio_uart_set_console(S32K3_FLEXIO_UART(dev), S32K3X8_LPUART(s->uart));
     s32k3_flexio_uart_connect_lpuart(S32K3_FLEXIO_UART(dev), S32K3X8_LPUART(s->uart0));
-    if (!s32k388_realize_sysbus_device(dev, &s->armv7m, S32K3_FLEXIO_BASE,
+    if (!s32k388_realize_sysbus_device(dev, &s->cl.core[0], S32K3_FLEXIO_BASE,
                                         S32K3_FLEXIO_IRQ, "FlexIO UART")) {
         return;
     }
 
-    s32k388_init_lpspi(s, &s->armv7m);
-    s32k388_init_lpi2c(s, &s->armv7m);
-    s32k388_init_swt(s, &s->armv7m);
+    s32k388_init_lpspi(s, &s->cl.core[0]);
+    s32k388_init_lpi2c(s, &s->cl.core[0]);
+    s32k388_init_swt(s, &s->cl.core[0]);
 
     dev = qdev_new(TYPE_S32K3_CRC);
     s->crc = dev;
-    if (!s32k388_realize_sysbus_device(dev, &s->armv7m, S32K3_CRC_BASE, -1,
+    if (!s32k388_realize_sysbus_device(dev, &s->cl.core[0], S32K3_CRC_BASE, -1,
                                         "CRC")) {
         return;
     }
 
-    s32k388_init_adc(s, &s->armv7m);
-    s32k388_init_emios(s, &s->armv7m);
-    s32k388_init_edma(s, &s->armv7m);
+    s32k388_init_adc(s, &s->cl.core[0]);
+    s32k388_init_emios(s, &s->cl.core[0]);
+    s32k388_init_edma(s, &s->cl.core[0]);
 
     // Initialize FlexCAN devices
-    s32k388_init_flexcan(s, &s->armv7m);
+    s32k388_init_flexcan(s, &s->cl.core[0]);
 
     // Initialize GMAC Ethernet devices
     s32k388_init_gmac(s, machine);
-    s32k388_init_qspi(s, &s->armv7m);
-    s32k388_init_sai(s, &s->armv7m);
+    s32k388_init_qspi(s, &s->cl.core[0]);
+    s32k388_init_sai(s, &s->cl.core[0]);
 
-    s32k388_init_siul2(s, &s->armv7m);
-    s32k388_init_flash_ctrl(s, &s->armv7m);
-    s32k388_init_system_blocks(s, &s->armv7m);
+    s32k388_init_siul2(s, &s->cl.core[0]);
+    s32k388_init_flash_ctrl(s, &s->cl.core[0]);
+    s32k388_init_system_blocks(s, &s->cl.core[0]);
 
     // Enabling semihosting for guest BKPT operations
     qemu_semihosting_enable();
 
     // Load firmware
-    armv7m_load_kernel(s->armv7m.cpu, machine->kernel_filename, INT_CODE_FLASH0_BASE, INT_CODE_FLASH0_SIZE);
-    s32k3_apply_ivt_vtor(&s->armv7m, INT_CODE_FLASH0_BASE, INT_CODE_FLASH0_SIZE);
+    s32k3_cluster_finish(&s->cl, machine->kernel_filename, s->me_dev,
+                         s->dcm_dev);
+}
+
+static bool s32k388_get_irq_all_cores(Object *obj, Error **errp)
+{
+    return S32K388(obj)->cl.irq_all_cores;
+}
+
+static void s32k388_set_irq_all_cores(Object *obj, bool v, Error **errp)
+{
+    S32K388(obj)->cl.irq_all_cores = v;
+}
+
+static bool s32k388_get_lockstep(Object *obj, Error **errp)
+{
+    return S32K388(obj)->cl.lockstep;
+}
+
+static void s32k388_set_lockstep(Object *obj, bool v, Error **errp)
+{
+    S32K388(obj)->cl.lockstep = v;
 }
 
 static void s32k388_class_init(ObjectClass* oc, const void* data) {
     MachineClass* mc = MACHINE_CLASS(oc);
     mc->desc = "NXP S32K388 Development Board (Cortex-M7)";
     mc->init = s32k388_init;
-    mc->default_cpus = 1;
-    mc->min_cpus = 1;
-    mc->max_cpus = 1;
+    /* Four Cortex-M7 cores are created by s32k3_cluster_init(), not -smp;
+     * TCG sizes its per-thread contexts from max_cpus. */
+    mc->default_cpus = S32K3_CLUSTER_CORES;
+    mc->min_cpus = S32K3_CLUSTER_CORES;
+    mc->max_cpus = S32K3_CLUSTER_CORES;
     mc->default_ram_size = SRAM_SIZE;
+    object_class_property_add_bool(oc, "irq-all-cores",
+                                   s32k388_get_irq_all_cores,
+                                   s32k388_set_irq_all_cores);
+    object_class_property_set_description(oc, "irq-all-cores",
+        "Use the RM reset value 0xF for MSCM IRSPRCn (peripheral interrupts "
+        "reach all four cores) instead of core 0 only");
+    object_class_property_add_bool(oc, "lockstep",
+                                   s32k388_get_lockstep,
+                                   s32k388_set_lockstep);
+    object_class_property_set_description(oc, "lockstep",
+        "CM7_1 is the lockstep checker of CM7_0 (DCMROF19[29]); CM7_0 gets "
+        "64 KB ITCM / 128 KB DTCM");
 }
 
 static void s32k388_instance_init(Object *obj)

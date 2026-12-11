@@ -402,6 +402,32 @@ static void me_apply_core(S32K3SysRegsState *s, unsigned c)
     }
     *st = (*st & ~1u) | (*pc & 1);
     *pu &= ~1u;
+    if (c < S32K3_ME_NUM_CORES && s->me_core_cce[c]) {
+        qemu_set_irq(s->me_core_cce[c], *pc & 1);
+    }
+}
+
+uint32_t s32k3_sysregs_me_core_addr(S32K3SysRegsState *me, unsigned n)
+{
+    return n < S32K3_ME_NUM_CORES ? me->regs[(0x14c + 0x20 * n) >> 2] : 0;
+}
+
+void s32k3_sysregs_dcm_set_rccu_alarm(S32K3SysRegsState *dcm, unsigned n)
+{
+    assert(n == 1 || n == 2);
+    dcm->regs[S32K3_DCM_DCMROD3 >> 2] |= S32K3_DCM_DCMROD3_RCCU1 << (n - 1);
+}
+
+static void dcm_update_cpuwait(S32K3SysRegsState *s)
+{
+    unsigned c;
+
+    for (c = 0; c < 4; c++) {
+        if (s->cpuwait[c]) {
+            qemu_set_irq(s->cpuwait[c],
+                         !!(s->regs[S32K3_DCM_DCMRWF4 >> 2] & BIT(17 + c)));
+        }
+    }
 }
 
 static void me_run_key_sequence(S32K3SysRegsState *s)
@@ -621,6 +647,9 @@ static uint32_t sysregs_read32(S32K3SysRegsState *s, hwaddr off)
             /* CPXTYPE/CPXNUM describe the core doing the access. */
             return off == 0x04 ? core : s->regs[(0x20 + 0x20 * core) >> 2];
         }
+        if (off == 0x14) {
+            return s->regs[(0x34 + 0x20 * mscm_this_core()) >> 2];
+        }
         break;
     case S32K3_SYSREGS_MC_ME:
         if (off == ME_CTL_KEY) {
@@ -679,6 +708,12 @@ static void sysregs_write32(S32K3SysRegsState *s, hwaddr off, uint32_t v,
             return;
         }
         break;
+    case S32K3_SYSREGS_DCM:
+        *r = (*r & ~bytemask) | (v & bytemask);
+        if (off == S32K3_DCM_DCMRWF4) {
+            dcm_update_cpuwait(s);
+        }
+        return;
     case S32K3_SYSREGS_MC_ME:
         if (off == ME_CTL_KEY || bytemask == 0xffffffffu) {
             me_write(s, off, v);
@@ -789,11 +824,19 @@ static void sysregs_reset_hold(Object *obj, ResetType type)
             mscm_route(s, i);
         }
     }
-    if (s->module == S32K3_SYSREGS_MSCM && s->cpxcfg2) {
-        s->regs[0x14 >> 2] = s->cpxcfg2;
+    if (s->module == S32K3_SYSREGS_MSCM) {
+        /*
+         * CPxCFG2 (RM 7.6.3.7): DTCMSZ/ITCMSZ = 8/7 (64 KB / 32 KB) in
+         * decoupled mode; CM7_0 in lockstep mode doubles to 9/8 (128 / 64 KB).
+         */
         for (i = 0; i < 4; i++) {
-            s->regs[(0x34 + 0x20 * i) >> 2] = s->cpxcfg2;
+            s->regs[(0x34 + 0x20 * i) >> 2] =
+                (s->lockstep && i == 0) ? 0x09080000 : 0x08070000;
         }
+        s->regs[0x14 >> 2] = s->regs[0x34 >> 2];
+    }
+    if (s->module == S32K3_SYSREGS_DCM && s->lockstep) {
+        s->regs[S32K3_DCM_DCMROF19 >> 2] |= S32K3_DCM_DCMROF19_LOCK;
     }
     if (s->module == S32K3_SYSREGS_MC_RGM) {
         /* Reset history: DES[F_POR] at power-on, then what MC_ME recorded. */
@@ -827,6 +870,13 @@ static void sysregs_realize(DeviceState *dev, Error **errp)
     sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->mmio);
     sysbus_init_irq(SYS_BUS_DEVICE(dev), &s->irq);
     s->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, rtc_timer_cb, s);
+    if (s->module == S32K3_SYSREGS_MC_ME) {
+        qdev_init_gpio_out_named(dev, s->me_core_cce, "core-cce",
+                                 S32K3_ME_NUM_CORES);
+    }
+    if (s->module == S32K3_SYSREGS_DCM) {
+        qdev_init_gpio_out_named(dev, s->cpuwait, "cpuwait", 4);
+    }
     if (s->module == S32K3_SYSREGS_MSCM) {
         unsigned c;
         char name[16];
@@ -843,7 +893,7 @@ static void sysregs_realize(DeviceState *dev, Error **errp)
 
 static const Property sysregs_props[] = {
     DEFINE_PROP_UINT32("module", S32K3SysRegsState, module, 0),
-    DEFINE_PROP_UINT32("cpxcfg2", S32K3SysRegsState, cpxcfg2, 0),
+    DEFINE_PROP_BOOL("lockstep", S32K3SysRegsState, lockstep, false),
     DEFINE_PROP_UINT32("irsprc-reset", S32K3SysRegsState, irsprc_reset,
                        MSCM_IRSPRC_RESET),
     DEFINE_PROP_LINK("rgm", S32K3SysRegsState, rgm, TYPE_S32K3_SYSREGS,

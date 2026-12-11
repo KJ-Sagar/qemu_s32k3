@@ -2,6 +2,7 @@
 #define HW_ARM_S32K389_H
  
 #include "hw/arm/armv7m.h"
+#include "hw/arm/s32k3_cluster.h"
 #include "hw/core/boards.h"
 #include "hw/core/sysbus.h"
 #include "qemu/osdep.h"
@@ -380,21 +381,9 @@ OBJECT_DECLARE_SIMPLE_TYPE(S32K389State, S32K389)
 typedef struct S32K389State {
   MachineState parent_obj;
  
-  ARMv7MState armv7m;
-  // Cores 1-3 (CM7_1/CM7_2/CM7_3) - see S32K389_NUM_CORES comment above.
-  ARMv7MState core1;
-  ARMv7MState core2;
-  ARMv7MState core3;
-  // Per-core private memory container (system_memory alias + this core's
-  // own ITCM/DTCM overlaid at the shared local addresses) for cores 1-3.
-  // Core 0 keeps using system_memory directly, unchanged from before.
-  MemoryRegion core1_mem;
-  MemoryRegion core2_mem;
-  MemoryRegion core3_mem;
-  MemoryRegion core1_itcm, core1_dtcm, core1_dtcm_stack;
-  MemoryRegion core2_itcm, core2_dtcm, core2_dtcm_stack;
-  MemoryRegion core3_itcm, core3_dtcm, core3_dtcm_stack;
-  bool irq_all_cores;         // MSCM IRSPRC reset 0xF instead of 0x1
+  S32K3Cluster cl;            // four Cortex-M7 cores + TCM + MSCM
+  DeviceState *me_dev;
+  DeviceState *dcm_dev;
 
   Clock* sysclk;
  
@@ -417,9 +406,6 @@ typedef struct S32K389State {
   DeviceState *flexcan[S32K389_CAN_COUNT];
   CanBusState *canbus[S32K389_CAN_COUNT];
  
-  MemoryRegion itcm;
-  MemoryRegion dtcm;
-  MemoryRegion dtcm_stack;
   MemoryRegion flash0;
   MemoryRegion flash1;
   MemoryRegion flash2;
@@ -437,7 +423,6 @@ typedef struct S32K389State {
   MemoryRegion sram2;
   MemoryRegion sram3;
  
-  MemoryRegion mc_me;         // real MC_ME peripheral (0x402DC000, switch-based ops)
   MemoryRegion clkgen_stub;   // generic stub for FIRC/FXOSC/MC_CGM range (0x402D0000)
   uint32_t clkgen_regs[S32K3_CLKGEN_STUB_SIZE / sizeof(uint32_t)];
 } S32K389State;

@@ -2,6 +2,7 @@
 #define HW_ARM_S32K388_H
 
 #include "hw/arm/armv7m.h"
+#include "hw/arm/s32k3_cluster.h"
 #include "hw/core/boards.h"
 #include "hw/core/sysbus.h"
 #include "qemu/osdep.h"
@@ -221,7 +222,9 @@ OBJECT_DECLARE_SIMPLE_TYPE(S32K388State, S32K388)
 typedef struct S32K388State {
   MachineState parent_obj;
 
-  ARMv7MState armv7m;
+  S32K3Cluster cl;           // four Cortex-M7 cores + TCM + MSCM
+  DeviceState *me_dev;
+  DeviceState *dcm_dev;
 
   Clock* sysclk;
   DeviceState* uart;
@@ -241,9 +244,6 @@ typedef struct S32K388State {
   DeviceState* qspi;
   DeviceState* sai[S32K388_NUM_SAI];
 
-  MemoryRegion itcm;
-  MemoryRegion dtcm;
-  MemoryRegion dtcm_stack;
   MemoryRegion C0flash;
   MemoryRegion C1flash;
   MemoryRegion C2flash;
