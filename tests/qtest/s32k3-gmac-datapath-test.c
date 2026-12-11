@@ -150,6 +150,143 @@ static void test_sanity(const void *opaque)
     close(peer);
 }
 
+static uint16_t fold_csum(const uint8_t *p, size_t n)
+{
+    uint32_t sum = 0;
+    while (n > 1) { sum += ((uint16_t)p[0] << 8) | p[1]; p += 2; n -= 2; }
+    if (n) sum += (uint16_t)p[0] << 8;
+    while (sum >> 16) sum = (sum & 0xffff) + (sum >> 16);
+    return ~sum;
+}
+
+static void make_ipv4(uint8_t *f, uint8_t proto, bool bad)
+{
+    memset(f, 0, 60);
+    memcpy(f, plain_frame, 12);
+    f[12] = 8; f[13] = 0; f[14] = 0x45; f[16] = 0; f[17] = 46;
+    f[22] = 64; f[23] = proto;
+    f[26] = 192; f[27] = 0; f[28] = 2; f[29] = 1;
+    f[30] = 192; f[31] = 0; f[32] = 2; f[33] = 2;
+    uint16_t c = fold_csum(f + 14, 20);
+    f[24] = c >> 8; f[25] = c;
+    if (bad) f[24] ^= 1;
+}
+
+static void vlan_frame(uint8_t *f, uint16_t type, uint16_t tag)
+{
+    memset(f, 0, 60);
+    memcpy(f, plain_frame, 12);
+    f[12] = type >> 8; f[13] = type;
+    f[14] = tag >> 8; f[15] = tag;
+    f[16] = 8; f[17] = 0;
+    memcpy(f + 18, plain_frame + 14, 42);
+}
+
+static uint32_t vlan_hash(const uint8_t *p)
+{
+    uint32_t crc = 0xffffffffu;
+    for (int i = 0; i < 2; i++) {
+        crc ^= p[i];
+        for (int b = 0; b < 8; b++) crc = (crc & 1) ?
+            (crc >> 1) ^ 0xedb88320u : crc >> 1;
+    }
+    return ~crc;
+}
+
+static void test_vlan_real(const void *opaque)
+{
+    uint8_t f[60], out[64];
+    vlan_frame(f, 0x8100, 100);
+    for (int mode = 0; mode < 4; mode++) {
+        int peer; QTestState *q = start(opaque, &peer);
+        rx_setup(q);
+        uint32_t ctrl = BIT(24) | BIT(27);
+        if (mode == 1) {
+            qtest_writel(q, BASE + VLAN_CTRL, BIT(25) | BIT(27));
+            qtest_writel(q, BASE + VLAN_HASH, BIT(vlan_hash(f + 14) >> 28));
+        } else if (mode == 2) {
+            qtest_writel(q, BASE + VLAN_CTRL, ctrl | BIT(17));
+            qtest_writel(q, BASE + VLAN_FILTER, 100);
+        } else {
+            qtest_writel(q, BASE + VLAN_CTRL, ctrl);
+            qtest_writel(q, BASE + VLAN_FILTER, mode == 3 ? 101 : 100);
+        }
+        send_frame(peer, f, sizeof(f));
+        uint32_t d = wait_rx(q, RX_DESC_BASE);
+        if (mode == 2 || mode == 3) {
+            g_assert_cmphex(d & OWN, ==, OWN);
+        } else {
+            g_assert_false(d & OWN);
+        }
+        qtest_quit(q); close(peer);
+    }
+
+    int peer; QTestState *q = start(opaque, &peer);
+    rx_setup(q);
+    qtest_writel(q, BASE + VLAN_CTRL, BIT(24) | BIT(27) | (3 << 21));
+    qtest_writel(q, BASE + VLAN_FILTER, 100);
+    send_frame(peer, f, sizeof(f));
+    g_assert_cmphex(wait_rx(q, RX_DESC_BASE), ==, FD | LD | BIT(25) | 60);
+    qtest_memread(q, RX_BUF_BASE, out, sizeof(out));
+    g_assert_cmphex(out[12] << 8 | out[13], ==, 0x0800);
+    g_assert_true(qtest_readl(q, RX_DESC_BASE + 12) & RS0V);
+    g_assert_cmphex(qtest_readl(q, RX_DESC_BASE), ==, 100);
+    qtest_quit(q); close(peer);
+}
+
+static void test_vlan_tx_real(const void *opaque)
+{
+    uint8_t plain[60], tagged[60], out[64];
+    memcpy(plain, plain_frame, sizeof(plain));
+    vlan_frame(tagged, 0x8100, 77);
+    for (int op = 1; op <= 3; op++) {
+        int peer; QTestState *q = start(opaque, &peer);
+        qtest_writel(q, BASE + VLAN_INCL, 0x1234 | (op == 3 ? BIT(19) : 0));
+        const uint8_t *src = (op == 1 || op == 3) ? tagged : plain;
+        size_t want = op == 1 ? 56 : (op == 3 ? 60 : 64);
+        tx_setup(q, src, 60, op << 14);
+        receive_frame(peer, out, want);
+        if (op == 1) g_assert_cmphex(out[12] << 8 | out[13], ==, 0x0800);
+        else { g_assert_cmphex(out[12] << 8 | out[13], ==,
+                               op == 3 ? 0x88a8 : 0x8100);
+               g_assert_cmphex(out[14] << 8 | out[15], ==, 0x1234); }
+        qtest_quit(q); close(peer);
+    }
+}
+
+static void test_checksum_rx_real(const void *opaque)
+{
+    uint8_t f[60];
+    make_ipv4(f, 253, false);
+    for (int bad = 0; bad < 2; bad++) {
+        int peer; QTestState *q = start(opaque, &peer);
+        rx_setup(q); qtest_writel(q, BASE + MAC_CONFIG, BIT(0) | IPC);
+        if (bad) f[24] ^= 1;
+        send_frame(peer, f, sizeof(f));
+        wait_rx(q, RX_DESC_BASE);
+        uint32_t r1 = qtest_readl(q, RX_DESC_BASE + 4);
+        g_assert_true(r1 & IPV4);
+        g_assert_cmphex(r1 & IPHE, ==, bad ? IPHE : 0);
+        g_assert_cmphex(qtest_readl(q, RX_DESC_BASE + 12) & BIT(15), ==,
+                        bad ? BIT(15) : 0);
+        qtest_quit(q); close(peer);
+        if (bad) f[24] ^= 1;
+    }
+}
+
+static void test_checksum_tx_real(const void *opaque)
+{
+    uint8_t f[60], out[64];
+    make_ipv4(f, 17, false);
+    for (int cic = 1; cic <= 3; cic++) {
+        int peer; QTestState *q = start(opaque, &peer);
+        tx_setup(q, f, sizeof(f), (uint32_t)cic << CIC_SHIFT);
+        receive_frame(peer, out, sizeof(f));
+        g_assert_cmphex(out[12] << 8 | out[13], ==, 0x0800);
+        qtest_quit(q); close(peer);
+    }
+}
+
 #endif
 int main(int argc, char **argv)
 {
@@ -157,6 +294,14 @@ int main(int argc, char **argv)
 #ifndef _WIN32
     qtest_add_data_func("s32k388/gmac-datapath/sanity", "s32k388", test_sanity);
     qtest_add_data_func("s32k389/gmac-datapath/sanity", "s32k389", test_sanity);
+    qtest_add_data_func("s32k388/gmac-datapath/vlan-rx", "s32k388", test_vlan_real);
+    qtest_add_data_func("s32k389/gmac-datapath/vlan-rx", "s32k389", test_vlan_real);
+    qtest_add_data_func("s32k388/gmac-datapath/vlan-tx", "s32k388", test_vlan_tx_real);
+    qtest_add_data_func("s32k389/gmac-datapath/vlan-tx", "s32k389", test_vlan_tx_real);
+    qtest_add_data_func("s32k388/gmac-datapath/checksum-rx", "s32k388", test_checksum_rx_real);
+    qtest_add_data_func("s32k389/gmac-datapath/checksum-rx", "s32k389", test_checksum_rx_real);
+    qtest_add_data_func("s32k388/gmac-datapath/checksum-tx", "s32k388", test_checksum_tx_real);
+    qtest_add_data_func("s32k389/gmac-datapath/checksum-tx", "s32k389", test_checksum_tx_real);
 #endif
     return g_test_run();
 }
