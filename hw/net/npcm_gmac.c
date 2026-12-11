@@ -367,7 +367,8 @@ static void eqos_mdio_access(NPCMGMACState *gmac, uint32_t value)
                 gmac->phy_regs[phy][reg] = data;
                 gmac_phy_set_link(gmac, !qemu_get_queue(gmac->nic)->link_down &&
                                   !(data & MII_BMCR_PDOWN));
-                if ((data & MII_BMCR_AUTOEN) && !(data & MII_BMCR_PDOWN)) {
+                if (phy == 0 && (data & MII_BMCR_AUTOEN) &&
+                    !(data & MII_BMCR_PDOWN)) {
                     gmac->phy_regs[phy][MII_ANLPAR] =
                         (gmac->phy_regs[phy][MII_ANAR] & 0x0fff) | MII_ANLPAR_ACK;
                     gmac->phy_regs[phy][MII_BMSR] |= MII_BMSR_AN_COMP;
@@ -377,6 +378,9 @@ static void eqos_mdio_access(NPCMGMACState *gmac, uint32_t value)
             data = gmac->phy_regs[phy][reg];
             gmac->regs[R_EQOS_MAC_MDIO_DATA] = data;
         }
+    } else if (!c45 && phy != 0 && operation == EQOS_MDIO_ADDRESS_GOC_READ) {
+        /* Only PHY address 0 is modeled for Clause 22. */
+        gmac->regs[R_EQOS_MAC_MDIO_DATA] = 0xffff;
     }
 
     trace_npcm_gmac_mdio_access(DEVICE(gmac)->canonical_path,
