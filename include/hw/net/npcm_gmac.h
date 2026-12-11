@@ -23,6 +23,7 @@
 #include "hw/core/irq.h"
 #include "hw/core/sysbus.h"
 #include "net/net.h"
+#include "qemu/timer.h"
 
 #define NPCM_GMAC_REG_SIZE 0x4000
 #define NPCM_GMAC_NR_REGS (NPCM_GMAC_REG_SIZE / sizeof(uint32_t))
@@ -30,6 +31,7 @@
 
 #define NPCM_GMAC_MAX_PHYS 32
 #define NPCM_GMAC_MAX_PHY_REGS 32
+#define NPCM_GMAC_MAX_PHY_C45_REGS 4096
 
 struct NPCMGMACRxDesc {
     uint32_t rdes0;
@@ -167,6 +169,13 @@ typedef struct NPCMGMACState {
     NICState *nic;
     NICConf conf;
     bool s32k3_mode;
+    char *phy_interface;
+    uint32_t phy_partner_abilities;
+    uint32_t phy_an_delay_ms;
+    QEMUTimer *phy_an_timer;
+    bool phy_link_latched;
+    uint16_t phy_speed;
+    bool phy_full_duplex;
 
     uint32_t regs[NPCM_GMAC_NR_REGS];
     uint16_t phy_regs[NPCM_GMAC_MAX_PHYS][NPCM_GMAC_MAX_PHY_REGS];
@@ -174,7 +183,7 @@ typedef struct NPCMGMACState {
      * (1 PMA/PMD, 3 PCS, 7 AN, 30/31 vendor), RA selects its register.
      * Only the IEEE standard common registers are modeled; vendor spaces are
      * ordinary storage and intentionally have no invented device map. */
-    uint16_t phy_c45[NPCM_GMAC_MAX_PHYS][32][32];
+    uint16_t phy_c45[NPCM_GMAC_MAX_PHYS][32][NPCM_GMAC_MAX_PHY_C45_REGS];
     uint16_t c45_address[NPCM_GMAC_MAX_PHYS][32];
     int64_t ptp_time_offset_ns;
     uint32_t eqos_tx_packet_count_good;

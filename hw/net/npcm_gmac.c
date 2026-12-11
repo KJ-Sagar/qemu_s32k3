@@ -97,6 +97,9 @@ REG32(EQOS_DMA_CH2_STATUS, 0x1260)
 REG32(EQOS_DMA_CH2_MISSED_FRAME_CNT, 0x1264)
 
 REG32(EQOS_MAC_EXT_CONFIG, 0x4)
+REG32(EQOS_MAC_INTERRUPT_STATUS, 0xac)
+REG32(EQOS_MAC_INTERRUPT_ENABLE, 0xb4)
+REG32(EQOS_MAC_PHYIF_STATUS, 0xf8)
 REG32(EQOS_MAC_PACKET_FILTER, 0x8)
 REG32(EQOS_MAC_HASH_TABLE0, 0x10)
 REG32(EQOS_MAC_RXQ_CONTROL0, 0x0a0)
@@ -166,6 +169,22 @@ REG32(EQOS_MMC_RX_PACKETS_COUNT_GOOD_BAD, 0x780)
 #define EQOS_MDIO_ADDRESS_PA_LENGTH        5
 #define EQOS_MDIO_ADDRESS_RDA_SHIFT        16
 #define EQOS_MDIO_ADDRESS_RDA_LENGTH       5
+#define EQOS_MAC_PHYIF_LNKSTS              BIT(19)
+#define EQOS_MAC_PHYIF_LNKSPEED_SHIFT      17
+#define EQOS_MAC_PHYIF_LNKMOD              BIT(16)
+#define EQOS_MAC_INT_RGSMIIIS              BIT(0)
+#define EQOS_MAC_INT_RGSMIIIE              BIT(0)
+
+/* Partner ability bits: 10HD, 10FD, 100HD, 100FD, 1000HD, 1000FD, pause. */
+#define PHY_ABIL_10HD  BIT(0)
+#define PHY_ABIL_10FD  BIT(1)
+#define PHY_ABIL_100HD BIT(2)
+#define PHY_ABIL_100FD BIT(3)
+#define PHY_ABIL_1000HD BIT(4)
+#define PHY_ABIL_1000FD BIT(5)
+#define PHY_ABIL_PAUSE BIT(6)
+
+static void gmac_update_irq(NPCMGMACState *gmac);
 
 #define NPCM_GMAC_MII_ADDR_BUSY             BIT(0)
 #define NPCM_GMAC_MII_ADDR_WRITE            BIT(1)
@@ -304,33 +323,140 @@ static void npcm_gmac_soft_reset(NPCMGMACState *gmac)
                 gmac->phy_c45[phy][devad][2] = 0xffff;
                 gmac->phy_c45[phy][devad][3] = 0xffff;
             }
-            gmac->phy_c45[phy][1][0] = 0x0000; /* PMA control */
-            gmac->phy_c45[phy][1][1] = 0x0004; /* PMA status: capable */
-            gmac->phy_c45[phy][1][5] = 0x0001; /* device in package */
-            gmac->phy_c45[phy][1][6] = 0x0000;
-            gmac->phy_c45[phy][3][1] = 0x0004; /* PCS status */
+            /* IEEE 802.3 / RM-checked, no silicon comparison. */
+            gmac->phy_c45[phy][1][0] = 0x0000; /* PMA/PMD control 1 */
+            gmac->phy_c45[phy][1][1] = 0x0004; /* PMA/PMD status 1 */
+            gmac->phy_c45[phy][1][2] = 0x0000; /* PMA/PMD device ID MSW */
+            gmac->phy_c45[phy][1][3] = 0x0000; /* PMA/PMD device ID LSW */
+            gmac->phy_c45[phy][1][4] = 0x0000; /* speed ability */
+            gmac->phy_c45[phy][1][5] = 0x0001; /* devices in package MSW */
+            gmac->phy_c45[phy][1][6] = 0x0000; /* devices in package LSW */
+            gmac->phy_c45[phy][1][7] = 0x0000; /* package identifier */
+            gmac->phy_c45[phy][1][8] = 0x0000;
+            gmac->phy_c45[phy][1][10] = 0x0000; /* PMA/PMD control 2 */
+            gmac->phy_c45[phy][1][11] = 0x0000;
+            gmac->phy_c45[phy][1][12] = 0x0000;
+            gmac->phy_c45[phy][1][18] = 0x0000; /* BASE-T1 extended ability */
+            gmac->phy_c45[phy][3][1] = 0x0004; /* PCS status 1 */
+            gmac->phy_c45[phy][3][5] = 0x0001; /* PCS devices in package */
+            gmac->phy_c45[phy][7][0] = 0x0000; /* AN control */
             gmac->phy_c45[phy][7][1] = 0x0004; /* AN status */
+            gmac->phy_c45[phy][7][2] = 0x0000; /* AN advertisement */
+            gmac->phy_c45[phy][7][3] = 0x0000; /* AN LP base page */
+            gmac->phy_c45[phy][7][5] = 0x0001;
+            gmac->phy_c45[phy][7][6] = 0x0000;
+            gmac->phy_c45[phy][7][0x0200 & 31] = 0x0000; /* T1 AN RW */
         }
     }
     /* Clear reset bits */
     gmac->regs[R_NPCM_DMA_BUS_MODE] &= ~NPCM_DMA_BUS_MODE_SWR;
 }
 
+static uint32_t phy_local_abilities(NPCMGMACState *gmac)
+{
+    uint32_t a = PHY_ABIL_10HD | PHY_ABIL_10FD | PHY_ABIL_100HD |
+                 PHY_ABIL_100FD | PHY_ABIL_PAUSE;
+    if (g_strcmp0(gmac->phy_interface, "rgmii") == 0 ||
+        g_strcmp0(gmac->phy_interface, "sgmii") == 0) {
+        a |= PHY_ABIL_1000HD | PHY_ABIL_1000FD;
+    }
+    return a;
+}
+
+static uint16_t phy_ability_to_anar(uint32_t a)
+{
+    return MII_ANAR_CSMACD | (a & PHY_ABIL_10HD ? MII_ANAR_10 : 0) |
+        (a & PHY_ABIL_10FD ? MII_ANAR_10FD : 0) |
+        (a & PHY_ABIL_100HD ? MII_ANAR_TX : 0) |
+        (a & PHY_ABIL_100FD ? MII_ANAR_TXFD : 0) |
+        (a & PHY_ABIL_PAUSE ? MII_ANAR_PAUSE : 0);
+}
+
+static uint32_t phy_anar_abilities(uint16_t v)
+{
+    return (v & MII_ANAR_10 ? PHY_ABIL_10HD : 0) |
+        (v & MII_ANAR_10FD ? PHY_ABIL_10FD : 0) |
+        (v & MII_ANAR_TX ? PHY_ABIL_100HD : 0) |
+        (v & MII_ANAR_TXFD ? PHY_ABIL_100FD : 0) |
+        (v & MII_ANAR_PAUSE ? PHY_ABIL_PAUSE : 0);
+}
+
+static void gmac_phy_update_status(NPCMGMACState *gmac, bool link)
+{
+    uint32_t old = gmac->regs[R_EQOS_MAC_PHYIF_STATUS];
+    uint32_t status = link ? EQOS_MAC_PHYIF_LNKSTS : 0;
+    if (link) {
+        status |= (gmac->phy_speed == 1000 ? 2 : gmac->phy_speed == 100 ? 1 : 0)
+                  << EQOS_MAC_PHYIF_LNKSPEED_SHIFT;
+        status |= gmac->phy_full_duplex ? EQOS_MAC_PHYIF_LNKMOD : 0;
+    }
+    gmac->regs[R_EQOS_MAC_PHYIF_STATUS] = status;
+    if ((old ^ status) & EQOS_MAC_PHYIF_LNKSTS) {
+        gmac->regs[R_EQOS_MAC_INTERRUPT_STATUS] |= EQOS_MAC_INT_RGSMIIIS;
+    }
+    gmac_update_irq(gmac);
+}
+
+static void gmac_phy_an_complete(NPCMGMACState *gmac)
+{
+    uint32_t local = phy_anar_abilities(gmac->phy_regs[0][MII_ANAR]);
+    uint32_t allowed = phy_local_abilities(gmac);
+    uint32_t common = local & allowed & gmac->phy_partner_abilities;
+    static const uint32_t order[] = { PHY_ABIL_1000FD, PHY_ABIL_1000HD,
+        PHY_ABIL_100FD, PHY_ABIL_100HD, PHY_ABIL_10FD, PHY_ABIL_10HD };
+    uint32_t selected = 0;
+    for (unsigned i = 0; i < ARRAY_SIZE(order); i++) {
+        if (common & order[i]) { selected = order[i]; break; }
+    }
+    gmac->phy_regs[0][MII_ANLPAR] = phy_ability_to_anar(gmac->phy_partner_abilities) |
+        (selected ? MII_ANLPAR_ACK : 0);
+    gmac->phy_regs[0][MII_BMSR] &= ~(MII_BMSR_LINK_ST | MII_BMSR_AN_COMP);
+    if (selected) {
+        gmac->phy_speed = (selected & (PHY_ABIL_1000HD | PHY_ABIL_1000FD)) ? 1000 :
+                          (selected & (PHY_ABIL_100HD | PHY_ABIL_100FD)) ? 100 : 10;
+        gmac->phy_full_duplex = selected & (PHY_ABIL_10FD | PHY_ABIL_100FD | PHY_ABIL_1000FD);
+        gmac->phy_regs[0][MII_BMSR] |= MII_BMSR_LINK_ST | MII_BMSR_AN_COMP;
+    }
+    gmac_phy_update_status(gmac, selected != 0);
+}
+
+static void gmac_phy_an_timer(void *opaque)
+{
+    NPCMGMACState *gmac = opaque;
+    gmac_phy_an_complete(gmac);
+}
+
+static void gmac_phy_start_an(NPCMGMACState *gmac)
+{
+    gmac->phy_regs[0][MII_BMSR] &= ~(MII_BMSR_LINK_ST | MII_BMSR_AN_COMP);
+    timer_mod_ns(gmac->phy_an_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+                 (uint64_t)gmac->phy_an_delay_ms * (NANOSECONDS_PER_SECOND / 1000));
+    gmac_phy_update_status(gmac, false);
+}
+
 static void gmac_phy_set_link(NPCMGMACState *gmac, bool active)
 {
-    uint16_t *bmcr = &gmac->phy_regs[0][MII_BMCR];
-    uint16_t *bmsr = &gmac->phy_regs[0][MII_BMSR];
-
-    if (active) {
-        *bmsr |= MII_BMSR_LINK_ST;
-        if ((*bmcr & MII_BMCR_AUTOEN) && !(*bmcr & MII_BMCR_PDOWN)) {
-            *bmsr |= MII_BMSR_AN_COMP;
-        } else {
-            *bmsr &= ~MII_BMSR_AN_COMP;
+    if (gmac->s32k3_mode && active &&
+        (gmac->phy_regs[0][MII_BMCR] & MII_BMCR_AUTOEN) &&
+        !(gmac->phy_regs[0][MII_BMCR] & MII_BMCR_PDOWN)) {
+        gmac->phy_speed = 1000;
+        gmac->phy_full_duplex = true;
+        gmac->phy_regs[0][MII_BMSR] |= MII_BMSR_LINK_ST | MII_BMSR_AN_COMP;
+        gmac_phy_update_status(gmac, true);
+        return;
+    }
+    if (active && !(gmac->phy_regs[0][MII_BMCR] & MII_BMCR_PDOWN)) {
+        uint16_t bmcr = gmac->phy_regs[0][MII_BMCR];
+        gmac->phy_speed = (bmcr & MII_BMCR_SPEED1000) ? 1000 : (bmcr & MII_BMCR_SPEED100) ? 100 : 10;
+        gmac->phy_full_duplex = bmcr & MII_BMCR_FD;
+        gmac->phy_regs[0][MII_BMSR] |= MII_BMSR_LINK_ST;
+        if (gmac->phy_regs[0][MII_BMCR] & MII_BMCR_AUTOEN) {
+            gmac->phy_regs[0][MII_BMSR] |= MII_BMSR_AN_COMP;
         }
     } else {
-        *bmsr &= ~(MII_BMSR_LINK_ST | MII_BMSR_AN_COMP);
+        gmac->phy_regs[0][MII_BMSR] &= ~(MII_BMSR_LINK_ST | MII_BMSR_AN_COMP);
     }
+    gmac_phy_update_status(gmac, active);
 }
 
 static void eqos_mdio_access(NPCMGMACState *gmac, uint32_t value)
@@ -344,15 +470,15 @@ static void eqos_mdio_access(NPCMGMACState *gmac, uint32_t value)
     uint16_t data = 0xffff;
     bool c45 = value & EQOS_MDIO_ADDRESS_C45E;
     uint8_t devad = reg;
-    uint16_t address = gmac->regs[R_EQOS_MAC_MDIO_DATA] >> EQOS_MDIO_DATA_RA_SHIFT;
+            uint16_t address = gmac->regs[R_EQOS_MAC_MDIO_DATA] >> EQOS_MDIO_DATA_RA_SHIFT;
 
     if (c45 && phy < NPCM_GMAC_MAX_PHYS && devad < 32) {
         if (operation == EQOS_MDIO_ADDRESS_GOC_WRITE) {
             data = gmac->regs[R_EQOS_MAC_MDIO_DATA] & EQOS_MDIO_DATA_GD_MASK;
-            gmac->phy_c45[phy][devad][address & 31] = data;
+            gmac->phy_c45[phy][devad][address & (NPCM_GMAC_MAX_PHY_C45_REGS - 1)] = data;
         } else if (operation == EQOS_MDIO_ADDRESS_GOC_READ ||
                    operation == EQOS_MDIO_ADDRESS_GOC_POST_READ_INC) {
-            data = gmac->phy_c45[phy][devad][address & 31];
+            data = gmac->phy_c45[phy][devad][address & (NPCM_GMAC_MAX_PHY_C45_REGS - 1)];
             gmac->regs[R_EQOS_MAC_MDIO_DATA] = (uint32_t)address <<
                 EQOS_MDIO_DATA_RA_SHIFT | data;
             if (operation == EQOS_MDIO_ADDRESS_GOC_POST_READ_INC) {
@@ -366,18 +492,26 @@ static void eqos_mdio_access(NPCMGMACState *gmac, uint32_t value)
             data = gmac->regs[R_EQOS_MAC_MDIO_DATA];
             if (reg == MII_BMCR && (data & MII_BMCR_RESET)) {
                 memcpy(gmac->phy_regs[0], phy_reg_init, sizeof(phy_reg_init));
+                gmac->phy_regs[0][MII_ANAR] = phy_ability_to_anar(phy_local_abilities(gmac));
                 gmac_phy_set_link(gmac, !qemu_get_queue(gmac->nic)->link_down);
                 data = gmac->phy_regs[0][MII_BMCR];
             } else {
+                bool restart = data & MII_BMCR_ANRESTART;
                 data &= ~(MII_BMCR_RESET | MII_BMCR_ANRESTART);
                 gmac->phy_regs[phy][reg] = data;
-                gmac_phy_set_link(gmac, !qemu_get_queue(gmac->nic)->link_down &&
-                                  !(data & MII_BMCR_PDOWN));
-                if (phy == 0 && (data & MII_BMCR_AUTOEN) &&
-                    !(data & MII_BMCR_PDOWN)) {
+                if (reg == MII_BMCR && restart && (data & MII_BMCR_AUTOEN)) {
                     gmac->phy_regs[phy][MII_ANLPAR] =
                         (gmac->phy_regs[phy][MII_ANAR] & 0x0fff) | MII_ANLPAR_ACK;
-                    gmac->phy_regs[phy][MII_BMSR] |= MII_BMSR_AN_COMP;
+                    gmac_phy_start_an(gmac);
+                } else {
+                    gmac_phy_set_link(gmac, !qemu_get_queue(gmac->nic)->link_down &&
+                                      !(data & MII_BMCR_PDOWN));
+                    if (reg == MII_BMCR && (data & MII_BMCR_AUTOEN) &&
+                        !(data & MII_BMCR_PDOWN)) {
+                        gmac->phy_regs[phy][MII_ANLPAR] =
+                            (gmac->phy_regs[phy][MII_ANAR] & 0x0fff) | MII_ANLPAR_ACK;
+                        gmac->phy_regs[phy][MII_BMSR] |= MII_BMSR_AN_COMP;
+                    }
                 }
             }
         } else if (operation == EQOS_MDIO_ADDRESS_GOC_READ) {
@@ -1718,6 +1852,10 @@ static uint64_t npcm_gmac_read(void *opaque, hwaddr offset, unsigned size)
         v = gmac->regs[offset / sizeof(uint32_t)];
         break;
 
+    case A_EQOS_MAC_PHYIF_STATUS:
+        v = gmac->regs[R_EQOS_MAC_PHYIF_STATUS];
+        gmac->regs[R_EQOS_MAC_INTERRUPT_STATUS] &= ~EQOS_MAC_INT_RGSMIIIS;
+        break;
     case A_EQOS_MMC_TX_PACKET_COUNT_GOOD:
         v = gmac->s32k3_mode ? gmac->eqos_tx_packet_count_good : 0;
         break;
@@ -1767,7 +1905,14 @@ static void npcm_gmac_write(void *opaque, hwaddr offset,
                       DEVICE(gmac)->canonical_path, offset, v);
         break;
 
-    case A_NPCM_GMAC_MAC_CONFIG:
+    case A_EQOS_MAC_INTERRUPT_STATUS:
+        gmac->regs[offset / sizeof(uint32_t)] &= ~(v & EQOS_MAC_INT_RGSMIIIS);
+        break;
+    case A_EQOS_MAC_PHYIF_STATUS:
+        if (v & EQOS_MAC_PHYIF_LNKSTS) {
+            gmac->regs[R_EQOS_MAC_INTERRUPT_STATUS] &= ~EQOS_MAC_INT_RGSMIIIS;
+        }
+        break;
         gmac->regs[offset / sizeof(uint32_t)] = v;
         if (gmac->s32k3_mode && (v & BIT(0))) {
             qemu_flush_queued_packets(qemu_get_queue(gmac->nic));
@@ -2159,7 +2304,12 @@ static void npcm_gmac_realize(DeviceState *dev, Error **errp)
         sysbus_init_irq(sbd, &gmac->rx_irq[channel]);
     }
 
-    qemu_macaddr_default_if_unset(&gmac->conf.macaddr);
+    if (!gmac->phy_interface) {
+        gmac->phy_interface = g_strdup("rgmii");
+    }
+    if (gmac->s32k3_mode) {
+        gmac->phy_an_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, gmac_phy_an_timer, gmac);
+    }
 
     gmac->nic = qemu_new_nic(&net_npcm_gmac_info, &gmac->conf, TYPE_NPCM_GMAC,
                              dev->id, &dev->mem_reentrancy_guard, gmac);
@@ -2187,6 +2337,10 @@ static void npcm_gmac_unrealize(DeviceState *dev)
     NPCMGMACState *gmac = NPCM_GMAC(dev);
 
     qemu_del_nic(gmac->nic);
+    if (gmac->phy_an_timer) {
+        timer_del(gmac->phy_an_timer);
+        timer_free(gmac->phy_an_timer);
+    }
 }
 
 static const VMStateDescription vmstate_npcm_gmac = {
@@ -2203,6 +2357,11 @@ static const VMStateDescription vmstate_npcm_gmac = {
 static const Property npcm_gmac_properties[] = {
     DEFINE_NIC_PROPERTIES(NPCMGMACState, conf),
     DEFINE_PROP_BOOL("s32k3-mode", NPCMGMACState, s32k3_mode, false),
+    DEFINE_PROP_STRING("phy-interface", NPCMGMACState, phy_interface),
+    DEFINE_PROP_UINT32("phy-partner-abilities", NPCMGMACState, phy_partner_abilities,
+                       PHY_ABIL_10HD | PHY_ABIL_10FD | PHY_ABIL_100HD |
+                       PHY_ABIL_100FD | PHY_ABIL_1000HD | PHY_ABIL_1000FD | PHY_ABIL_PAUSE),
+    DEFINE_PROP_UINT32("phy-an-delay-ms", NPCMGMACState, phy_an_delay_ms, 1),
 };
 
 static void npcm_gmac_class_init(ObjectClass *klass, const void *data)
