@@ -984,7 +984,7 @@ static uint32_t gmac_eqos_rx_checksum(NPCMGMACState *gmac,
     size_t ipoff = ETH_HLEN;
 
     *bad = false;
-    if (!(gmac->regs[R_NPCM_GMAC_MAC_CONFIG] & BIT(12)) || len < ipoff + 20) {
+    if (!(gmac->regs[R_NPCM_GMAC_MAC_CONFIG] & BIT(27)) || len < ipoff + 20) {
         return status;
     }
     if ((frame[12] << 8 | frame[13]) != ETH_P_IP) {
@@ -1578,10 +1578,7 @@ eqos_receive:
                 desc.rdes3 |= EQOS_RDES3_LD |
                               (frame_length &
                                EQOS_RDES3_PACKET_LEN_MASK);
-                if (input_len >= ETH_HLEN + 4 &&
-                    (((input[12] << 8) | input[13]) == 0x8100 ||
-                     ((input[12] << 8) | input[13]) == 0x88a8) &&
-                    (vlan_ctrl & EQOS_VLAN_EVLRXS)) {
+                if (rx_vlan && (vlan_ctrl & EQOS_VLAN_EVLRXS)) {
                     desc.rdes0 = rx_outer_vlan;
                     desc.rdes3 |= EQOS_RDES3_RS0V;
                 }
