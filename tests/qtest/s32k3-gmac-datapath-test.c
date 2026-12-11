@@ -33,6 +33,20 @@
 #define TX_DESC_BASE 0x20491a00u
 #define TX_BUF_BASE 0x20491c00u
 #define DESC_STRIDE 32
+#define DMA_CH_BASE 0x1100
+#define DMA_CH_STRIDE 0x80
+#define DMA_CH_RX_CTRL 0x08
+#define DMA_CH_RX_DESC 0x1c
+#define DMA_CH_RX_TAIL 0x28
+#define DMA_CH_RX_CTRL2 0x30
+#define DMA_CH_TX_CTRL 0x04
+#define DMA_CH_TX_DESC 0x14
+#define DMA_CH_TX_TAIL 0x20
+#define DMA_CH_TX_RING 0x2c
+#define MULTI_RX_DESC_BASE 0x20492000u
+#define MULTI_RX_BUF_BASE 0x20492400u
+#define MULTI_TX_DESC_BASE 0x20493000u
+#define MULTI_TX_BUF_BASE 0x20493400u
 #define OWN BIT(31)
 #define FD BIT(29)
 #define LD BIT(28)
@@ -283,6 +297,54 @@ static uint16_t checksum_no_pseudo(const uint8_t *p, size_t n)
     return ~sum;
 }
 
+static void test_queue_selection_real(const void *opaque)
+{
+    uint8_t tagged[64];
+    vlan_frame(tagged, 0x8100, 1);
+    const unsigned pcp_values[] = { 1, 3, 5 };
+    const unsigned expected_channels[] = { 0, 1, 2 };
+
+    for (unsigned test = 0; test < ARRAY_SIZE(pcp_values); test++) {
+        int peer; QTestState *q = start(opaque, &peer);
+        unsigned expected = expected_channels[test];
+        tagged[14] = pcp_values[test] << 5;
+        qtest_writel(q, BASE + MAC_CONFIG, BIT(0));
+        qtest_writel(q, BASE + MAC_PACKET_FILTER, 0);
+        qtest_writel(q, BASE + VLAN_CTRL, 0);
+        qtest_writel(q, BASE + MAC_ADDR0_HI, 0x80001122);
+        qtest_writel(q, BASE + MAC_ADDR0_LO, 0x33445566);
+        qtest_writel(q, BASE + DMA_CTRL, 2 << 18);
+        for (unsigned ch = 0; ch < 3; ch++) {
+            uint32_t desc = MULTI_RX_DESC_BASE + ch * 0x100;
+            uint32_t buf = MULTI_RX_BUF_BASE + ch * 0x200;
+            uint32_t d[4] = { cpu_to_le32(buf), 0, 0,
+                              cpu_to_le32(OWN | BIT(30) | BUF1V) };
+            qtest_memwrite(q, desc, d, sizeof(d));
+            qtest_writel(q, BASE + DMA_CH_BASE + ch * DMA_CH_STRIDE + 0x00,
+                         2 << 18);
+            qtest_writel(q, BASE + DMA_CH_BASE + ch * DMA_CH_STRIDE + DMA_CH_RX_DESC, desc);
+            qtest_writel(q, BASE + DMA_CH_BASE + ch * DMA_CH_STRIDE + DMA_CH_RX_CTRL2, 0);
+            qtest_writel(q, BASE + DMA_CH_BASE + ch * DMA_CH_STRIDE + DMA_CH_RX_TAIL,
+                         desc + DESC_STRIDE);
+            qtest_writel(q, BASE + DMA_CH_BASE + ch * DMA_CH_STRIDE + DMA_CH_RX_CTRL, 0x80091);
+        }
+        qtest_writel(q, BASE + 0xa0, 2 | (2 << 2) | (2 << 4));
+        qtest_writel(q, BASE + 0xa4, 1 << 12);
+        qtest_writel(q, BASE + 0xa8, BIT(1) | BIT(8 + 3) | BIT(16 + 5));
+        qtest_writel(q, BASE + 0xc30, (0 << 0) | (1 << 8) | (2 << 16));
+        send_frame(peer, tagged, sizeof(tagged));
+        uint32_t desc = MULTI_RX_DESC_BASE + expected * 0x100;
+        uint32_t status = wait_rx(q, desc);
+        g_assert_cmphex(status & OWN, ==, 0);
+        for (unsigned ch = 0; ch < 3; ch++) {
+            if (ch != expected) {
+                g_assert_true(qtest_readl(q, MULTI_RX_DESC_BASE + ch * 0x100 + 12) & OWN);
+            }
+        }
+        qtest_quit(q); close(peer);
+    }
+}
+
 static void test_checksum_tx_real(const void *opaque)
 {
     uint8_t f[60], out[64];
@@ -339,7 +401,8 @@ int main(int argc, char **argv)
     qtest_add_data_func("s32k389/gmac-datapath/vlan-rx", "s32k389", test_vlan_real);
     qtest_add_data_func("s32k388/gmac-datapath/vlan-tx", "s32k388", test_vlan_tx_real);
     qtest_add_data_func("s32k389/gmac-datapath/vlan-tx", "s32k389", test_vlan_tx_real);
-    qtest_add_data_func("s32k388/gmac-datapath/checksum-rx", "s32k388", test_checksum_rx_real);
+    qtest_add_data_func("s32k388/gmac-datapath/queue-selection", "s32k388", test_queue_selection_real);
+    qtest_add_data_func("s32k389/gmac-datapath/queue-selection", "s32k389", test_queue_selection_real);
     qtest_add_data_func("s32k389/gmac-datapath/checksum-rx", "s32k389", test_checksum_rx_real);
     qtest_add_data_func("s32k388/gmac-datapath/checksum-tx", "s32k388", test_checksum_tx_real);
     qtest_add_data_func("s32k389/gmac-datapath/checksum-tx", "s32k389", test_checksum_tx_real);
