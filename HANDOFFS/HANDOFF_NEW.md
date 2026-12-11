@@ -68,11 +68,12 @@ Board implementation:
 
 The model currently creates:
 
-- Four Cortex-M7 CPU cores.
+- Four Cortex-M7 CPU cores, built by the cluster shared with S32K388 (`hw/arm/s32k3_cluster.c`). Cores 1–3 start powered off and are released by the IVT boot-config word, MC_ME `PRTN0_COREn_PCONF[CCE]`+`ADDR`, or DCM `CPUWAIT`. `-machine s32k389,lockstep=on` makes CM7_1 the checker of CM7_0 (status only).
 - A shared system-memory/peripheral view.
-- Per-core ITCM/DTCM aliases for the additional cores.
-- 12 FlexCAN instances.
-- Console LPUART3 and a FlexIO UART helper.
+- Per-core 32 KB ITCM / 64 KB DTCM (decoupled; 64/128 KB on CM7_0 in lockstep) plus backdoor aliases at 0x11000000.. / 0x21000000..
+- 12 FlexCAN instances (CAN FD, RX FIFO, loopback, error counters/bus-off; `s32k3-flexcan-test`).
+- 16 LPUART instances with internal loopback (console LPUART3) and a FlexIO UART helper.
+- QEMU panel buttons/LEDs (`board-io`), same device as S32K388.
 - 6 LPSPI instances.
 - 2 LPI2C instances.
 - 4 SWT watchdog instances.
@@ -82,7 +83,7 @@ The model currently creates:
 - 2 GMAC Ethernet instances.
 - One QuadSPI instance.
 - 2 SAI instances.
-- Shared RM-table MSCM (with IRQ router), MC_RGM, DCM_GPR, SXOSC, RTC, Configuration_GPR and STCU2 (register level, `0x403A0000`); MC_ME and the clock-generator remain stand-ins.
+- Shared RM-table MSCM (with IRQ router), MC_RGM, DCM_GPR, SXOSC, RTC, Configuration_GPR and STCU2 (register level, `0x403A0000`); MC_ME is the same RM-table model as S32K388; the clock generator remains a stand-in.
 
 The machine forces four CPUs:
 
@@ -306,8 +307,8 @@ Routing policy: IRSPRCn resets to `0x1` (core 0 only) rather than the RM's
 `0xF`, because QEMU starts all four cores on the same image; use
 `-machine s32k389,irq-all-cores=on` for `0xF`. Firmware can steer any IRQ to
 cores 1–3 (and lock it) by writing IRSPRCn. Covered by
-`s32k389/interrupt/mscm-irq-routing*`. No test runs guest code on cores 1–3
-yet, and lockstep mode is not modelled.
+`s32k389/interrupt/mscm-irq-routing*`. Guest code on cores 1–3 and lockstep status are covered by
+`s32k3-cluster-test`; the lockstep comparator/FCCU reaction is not modelled.
 
 ### 4.4 IRQ confidence
 
@@ -700,7 +701,7 @@ Priority order:
    guest-to-host TX.
 3. Check remaining peripheral IRQ assignments against the supplied interrupt
    map; add GMAC1 multi-descriptor and ring-exhaustion coverage.
-4. Decide and implement secondary-core peripheral IRQ routing.
+4. (Done) Secondary-core IRQ routing and core release: `s32k3-cluster-test`.
 5. Add a second Ethernet backend option for GMAC1.
 6. Implement complete S32K389 PCS/RGMII and MII semantics if the firmware
    requires them.
