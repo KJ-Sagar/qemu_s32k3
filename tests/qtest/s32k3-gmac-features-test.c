@@ -76,7 +76,7 @@ static void test_c22_coexistence(const void *opaque)
 {
     QTestState *q = start(opaque);
     w(q, MDIOD, 0x55aa);
-    w(q, MDIOA, MDIO_GB | (3u << 16) | MDIO_GOC_WRITE);
+    w(q, MDIOA, MDIO_GB | (4u << 16) | MDIO_GOC_WRITE);
     w(q, MDIOA, MDIO_GB | (3u << 16) | MDIO_GOC_READ);
     g_assert_cmphex(r(q, MDIOD) & 0xffff, ==, 0x5e6a);
     qtest_quit(q);
