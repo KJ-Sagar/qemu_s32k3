@@ -21,6 +21,42 @@
 #define MDIO_GOC_POST (2u << 2)
 #define MDIO_PA(p) ((uint32_t)(p) << 21)
 #define MDIO_DEV(d) ((uint32_t)(d) << 16)
+#define PHYIF 0xf8
+#define INT_STATUS 0xac
+#define INT_ENABLE 0xb4
+#define PHYIF_LNKSTS BIT(19)
+#define PHYIF_SPEED_MASK (3u << 17)
+#define PHYIF_FULL BIT(16)
+#define C22_GOC_WRITE (1u << 2)
+#define C22_GOC_READ (3u << 2)
+#define C22_PA(p) ((uint32_t)(p) << 21)
+#define C22_REG(rg) ((uint32_t)(rg) << 16)
+#define MII_BMCR 0
+#define MII_BMSR 1
+#define MII_ANAR 4
+#define MII_ANLPAR 5
+#define MII_BMCR_AUTOEN BIT(12)
+#define MII_BMCR_ANRESTART BIT(9)
+#define MII_BMCR_FD BIT(8)
+#define MII_BMCR_SPEED100 BIT(13)
+#define MII_BMCR_SPEED1000 BIT(6)
+#define MII_BMCR_PDOWN BIT(11)
+#define MII_BMSR_100TX_FD BIT(14)
+#define MII_BMSR_AN_COMP BIT(5)
+#define MII_BMSR_LINK BIT(2)
+#define MII_ANAR_10FD BIT(6)
+#define MII_ANAR_10HD BIT(5)
+#define MII_ANAR_100FD BIT(8)
+#define MII_ANAR_100HD BIT(7)
+#define MII_ANAR_CSMACD BIT(0)
+#define MII_ANLPAR_ACK BIT(14)
+#define PHY_10HD BIT(0)
+#define PHY_10FD BIT(1)
+#define PHY_100HD BIT(2)
+#define PHY_100FD BIT(3)
+#define PHY_1000HD BIT(4)
+#define PHY_1000FD BIT(5)
+#define PHY_PAUSE BIT(6)
 
 static QTestState *start(const void *opaque)
 {
@@ -53,12 +89,109 @@ static void c45_write(QTestState *q, unsigned dev, unsigned reg, uint16_t value)
       MDIO_DEV(dev));
 }
 
+static uint16_t c22_read(QTestState *q, unsigned phy, unsigned reg)
+{
+    w(q, MDIOD, 0);
+    w(q, MDIOA, MDIO_GB | C22_PA(phy) | C22_REG(reg) | C22_GOC_READ);
+    return r(q, MDIOD);
+}
+
+static void c22_write(QTestState *q, unsigned phy, unsigned reg, uint16_t value)
+{
+    w(q, MDIOD, value);
+    w(q, MDIOA, MDIO_GB | C22_PA(phy) | C22_REG(reg) | C22_GOC_WRITE);
+}
+
+static QTestState *start_props(const char *machine, const char *props)
+{
+    return qtest_initf("-machine %s -global npcm-gmac.s32k3-mode=true %s", machine, props);
+}
+
+static void test_phy_an_100fd(const void *opaque)
+{
+    QTestState *q = start_props(opaque, "-global npcm-gmac.phy-partner-abilities=40");
+    c22_write(q, 0, MII_BMCR, MII_BMCR_AUTOEN | MII_BMCR_ANRESTART | MII_BMCR_FD);
+    g_assert_cmpuint(c22_read(q, 0, MII_BMSR) & (MII_BMSR_AN_COMP | MII_BMSR_LINK), ==, 0);
+    qtest_clock_step(q, 1000000);
+    g_assert_cmpuint(c22_read(q, 0, MII_BMSR) & (MII_BMSR_AN_COMP | MII_BMSR_LINK), ==,
+                     MII_BMSR_AN_COMP | MII_BMSR_LINK);
+    g_assert_true(c22_read(q, 0, MII_ANLPAR) & MII_ANLPAR_ACK);
+    g_assert_cmpuint(r(q, PHYIF) & (PHYIF_LNKSTS | PHYIF_FULL | PHYIF_SPEED_MASK), ==,
+                     PHYIF_LNKSTS | PHYIF_FULL | (1u << 17));
+    qtest_quit(q);
+}
+
+static void test_phy_an_10hd(const void *opaque)
+{
+    QTestState *q = start_props(opaque, "-global npcm-gmac.phy-partner-abilities=1");
+    c22_write(q, 0, MII_BMCR, MII_BMCR_AUTOEN | MII_BMCR_ANRESTART);
+    qtest_clock_step(q, 1000000);
+    g_assert_cmpuint(c22_read(q, 0, MII_BMSR) & (MII_BMSR_AN_COMP | MII_BMSR_LINK), ==,
+                     MII_BMSR_AN_COMP | MII_BMSR_LINK);
+    g_assert_false(c22_read(q, 0, MII_ANLPAR) & MII_ANAR_10FD);
+    g_assert_cmpuint(r(q, PHYIF) & PHYIF_SPEED_MASK, ==, 0);
+    qtest_quit(q);
+}
+
+static void test_phy_an_no_common(const void *opaque)
+{
+    QTestState *q = start_props(opaque, "-global npcm-gmac.phy-partner-abilities=32");
+    c22_write(q, 0, MII_BMCR, MII_BMCR_AUTOEN | MII_BMCR_ANRESTART);
+    qtest_clock_step(q, 1000000);
+    g_assert_cmpuint(c22_read(q, 0, MII_BMSR) & (MII_BMSR_AN_COMP | MII_BMSR_LINK), ==, 0);
+    qtest_quit(q);
+}
+
+static void test_phy_forced(const void *opaque)
+{
+    QTestState *q = start_props(opaque, "-global npcm-gmac.phy-partner-abilities=0");
+    c22_write(q, 0, MII_BMCR, MII_BMCR_FD | MII_BMCR_SPEED100);
+    g_assert_cmpuint(c22_read(q, 0, MII_BMSR) & MII_BMSR_LINK, ==, MII_BMSR_LINK);
+    g_assert_cmpuint(r(q, PHYIF) & (PHYIF_SPEED_MASK | PHYIF_FULL), ==, (1u << 17) | PHYIF_FULL);
+    qtest_quit(q);
+}
+
+static void test_phy_c45_increment_and_addr(const void *opaque)
+{
+    QTestState *q = start(opaque);
+    g_assert_cmphex(c45_read(q, 1, 1), ==, 4);
+    c45_write(q, 1, 0x123, 0x55aa);
+    w(q, MDIOD, 0x123 << 16);
+    w(q, MDIOA, MDIO_GB | MDIO_C45E | MDIO_GOC_POST | MDIO_PA(0) | MDIO_DEV(1));
+    g_assert_cmphex(r(q, MDIOD) & 0xffff, ==, 0x55aa);
+    g_assert_cmphex(r(q, MDIOD) >> 16, ==, 0x124);
+    g_assert_cmphex(c22_read(q, 0, 2), ==, 0x0362);
+    g_assert_cmphex(c22_read(q, 3, 2), ==, 0xffff);
+    qtest_quit(q);
+}
+
 static void test_c45_standard(const void *opaque)
 {
     QTestState *q = start(opaque);
     g_assert_cmphex(c45_read(q, 1, 1), ==, 4);
     g_assert_cmphex(c45_read(q, 3, 1), ==, 4);
     g_assert_cmphex(c45_read(q, 7, 1), ==, 4);
+    qtest_quit(q);
+}
+
+
+static void test_phy_interrupt(const void *opaque)
+{
+    QTestState *q = start_props(opaque, "");
+    w(q, INT_ENABLE, BIT(0));
+    c22_write(q, 0, MII_BMCR, MII_BMCR_FD | MII_BMCR_PDOWN);
+    c22_write(q, 0, MII_BMCR, MII_BMCR_FD);
+    g_assert_true(r(q, INT_STATUS) & BIT(0));
+    (void)r(q, PHYIF);
+    g_assert_false(r(q, INT_STATUS) & BIT(0));
+    qtest_quit(q);
+}
+
+static void test_rmii_abilities(const void *opaque)
+{
+    QTestState *q = qtest_initf("-machine %s -global npcm-gmac.s32k3-mode=true "
+                                "-global npcm-gmac.phy-interface=rmii", (const char *)opaque);
+    g_assert_cmpuint(c22_read(q, 0, 15) & (BIT(13) | BIT(12)), ==, 0);
     qtest_quit(q);
 }
 
@@ -71,6 +204,7 @@ static void test_c45_storage(const void *opaque)
     g_assert_cmphex(c45_read(q, 31, 31), ==, 0xabcd);
     qtest_quit(q);
 }
+
 
 static void test_c22_coexistence(const void *opaque)
 {
@@ -139,6 +273,10 @@ static void add_machine(const char *machine)
 {
     static const struct { const char *name; void (*fn)(const void *); } tests[] = {
         { "c45-standard", test_c45_standard }, { "c45-storage", test_c45_storage },
+        { "phy-an-100fd", test_phy_an_100fd }, { "phy-an-10hd", test_phy_an_10hd },
+        { "phy-an-no-common", test_phy_an_no_common }, { "phy-forced", test_phy_forced },
+        { "phy-interrupt", test_phy_interrupt }, { "rmii-abilities", test_rmii_abilities },
+        { "c45-increment-address", test_phy_c45_increment_and_addr },
         { "c22-coexistence", test_c22_coexistence }, { "ptp-live", test_ptp_live },
         { "ptp-set-update", test_ptp_set_update }, { "checksum-control", test_checksum_control },
         { "vlan-register-state", test_vlan_register_state }, { "tsn-register-state", test_tsn_register_state },

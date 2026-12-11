@@ -493,6 +493,12 @@ static void eqos_mdio_access(NPCMGMACState *gmac, uint32_t value)
             if (reg == MII_BMCR && (data & MII_BMCR_RESET)) {
                 memcpy(gmac->phy_regs[0], phy_reg_init, sizeof(phy_reg_init));
                 gmac->phy_regs[0][MII_ANAR] = phy_ability_to_anar(phy_local_abilities(gmac));
+    if (gmac->s32k3_mode && g_strcmp0(gmac->phy_interface, "rgmii") != 0 &&
+        g_strcmp0(gmac->phy_interface, "sgmii") != 0) {
+        gmac->phy_regs[0][MII_EXTSTAT] &= ~(MII_EXTSTAT_1000T_FD | MII_EXTSTAT_1000T_HD);
+        gmac->phy_regs[0][MII_CTRL1000] = 0;
+        gmac->phy_regs[0][MII_STAT1000] = 0;
+    }
                 gmac_phy_set_link(gmac, !qemu_get_queue(gmac->nic)->link_down);
                 data = gmac->phy_regs[0][MII_BMCR];
             } else {
@@ -2262,6 +2268,11 @@ static void npcm_gmac_reset(DeviceState *dev)
 
     npcm_gmac_soft_reset(gmac);
     memcpy(gmac->phy_regs[0], phy_reg_init, sizeof(phy_reg_init));
+    if (gmac->s32k3_mode && g_strcmp0(gmac->phy_interface, "rmii") == 0) {
+        gmac->phy_regs[0][MII_EXTSTAT] = 0;
+        gmac->phy_regs[0][MII_CTRL1000] = 0;
+        gmac->phy_regs[0][MII_STAT1000] = 0;
+    }
     gmac_update_irq(gmac);
 
     trace_npcm_gmac_reset(DEVICE(gmac)->canonical_path,
