@@ -736,6 +736,7 @@ config S32K388
     select S32K3_CLUSTER
     select S32K3_UART
     select S32K3_SIUL2
+    select S32K389_USER_IO
     select S32K3_SYSREGS
     select S32K389_FLASH
     select S32K3_FLEXCAN

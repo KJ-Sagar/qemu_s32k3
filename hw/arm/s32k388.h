@@ -223,6 +223,7 @@ typedef struct S32K388State {
   MachineState parent_obj;
 
   S32K3Cluster cl;           // four Cortex-M7 cores + TCM + MSCM
+  DeviceState *board_io;
   DeviceState *me_dev;
   DeviceState *dcm_dev;
 

@@ -19,6 +19,7 @@
 #include "hw/misc/s32k3_crc.h"
 #include "hw/misc/s32k3_sysregs.h"
 #include "hw/gpio/s32k3_siul2.h"
+#include "hw/gpio/s32k389_user_io.h"
 #include "hw/misc/s32k389_flash.h"
 #include "hw/adc/s32k3_adc.h"
 #include "hw/timer/s32k3_emios.h"
@@ -206,6 +207,28 @@ static void s32k388_init_siul2(S32K388State *s, ARMv7MState *armv7m)
  * 0x4026C000) and ERM0; PFC1 (0x40068000) is Reserved, so it is left
  * unmapped.  The model is shared with S32K389.
  */
+/* Same QEMU panel buttons/LEDs as S32K389 (provisional pad assignments). */
+static void s32k388_init_user_io(S32K388State *s)
+{
+    DeviceState *dev = qdev_new(TYPE_S32K389_USER_IO);
+    unsigned i;
+
+    qdev_set_id(dev, g_strdup("board-io"), &error_fatal);
+    s->board_io = dev;
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
+    qdev_connect_gpio_out_named(dev, "button-out", 0,
+                                qdev_get_gpio_in_named(s->siul2, "gpio-in",
+                                    S32K389_USER_BUTTON0_PAD));
+    qdev_connect_gpio_out_named(dev, "button-out", 1,
+                                qdev_get_gpio_in_named(s->siul2, "gpio-in",
+                                    S32K389_USER_BUTTON1_PAD));
+    for (i = 0; i < S32K389_USER_LEDS; i++) {
+        qdev_connect_gpio_out_named(s->siul2, "gpio-out",
+                                    S32K389_USER_LED0_PAD + i,
+                                    qdev_get_gpio_in_named(dev, "led-in", i));
+    }
+}
+
 static void s32k388_init_flash_ctrl(S32K388State *s, ARMv7MState *armv7m)
 {
     DeviceState *dev = qdev_new(TYPE_S32K389_FLASH);
@@ -632,6 +655,7 @@ static void s32k388_init(MachineState* machine) {
     s32k388_init_sai(s, &s->cl.core[0]);
 
     s32k388_init_siul2(s, &s->cl.core[0]);
+    s32k388_init_user_io(s);
     s32k388_init_flash_ctrl(s, &s->cl.core[0]);
     s32k388_init_system_blocks(s, &s->cl.core[0]);
 
