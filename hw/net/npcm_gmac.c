@@ -97,6 +97,12 @@ REG32(EQOS_DMA_CH2_STATUS, 0x1260)
 REG32(EQOS_DMA_CH2_MISSED_FRAME_CNT, 0x1264)
 
 REG32(EQOS_MAC_EXT_CONFIG, 0x4)
+REG32(EQOS_MAC_FPE_CTRL_STS, 0x234)
+REG32(EQOS_MTL_EST_CONTROL, 0xc50)
+REG32(EQOS_MTL_EST_GCL_CONTROL, 0xc80)
+REG32(EQOS_MTL_EST_GCL_DATA, 0xc84)
+REG32(EQOS_MTL_TXQ0_OPERATION, 0xd00)
+REG32(EQOS_MTL_TXQ0_QUANTUM, 0xd18)
 REG32(EQOS_MAC_INTERRUPT_STATUS, 0xac)
 REG32(EQOS_MAC_INTERRUPT_ENABLE, 0xb4)
 REG32(EQOS_MAC_PHYIF_STATUS, 0xf8)
@@ -2082,6 +2088,14 @@ static uint64_t npcm_gmac_read(void *opaque, hwaddr offset, unsigned size)
     case A_EQOS_MAC_PHYIF_STATUS:
         v = gmac->regs[R_EQOS_MAC_PHYIF_STATUS];
         gmac->regs[R_EQOS_MAC_INTERRUPT_STATUS] &= ~EQOS_MAC_INT_RGSMIIIS;
+        break;
+    case A_EQOS_MAC_FPE_CTRL_STS:
+    case A_EQOS_MTL_EST_CONTROL:
+    case A_EQOS_MTL_EST_GCL_CONTROL:
+    case A_EQOS_MTL_EST_GCL_DATA:
+    case A_EQOS_MTL_TXQ0_OPERATION:
+    case A_EQOS_MTL_TXQ0_QUANTUM:
+        v = gmac->regs[offset / sizeof(uint32_t)];
         break;
     case A_EQOS_MMC_TX_PACKET_COUNT_GOOD:
         v = gmac->s32k3_mode ? gmac->eqos_tx_packet_count_good : 0;

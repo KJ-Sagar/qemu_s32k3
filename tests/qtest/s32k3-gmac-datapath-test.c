@@ -357,7 +357,23 @@ static void test_queue_selection_real(const void *opaque)
     }
 }
 
-static void test_ptp_real(const void *opaque)
+static void test_tsn_registers_real(const void *opaque)
+{
+    QTestState *q = start(opaque);
+    qtest_writel(q, BASE + 0x234, BIT(0));
+    g_assert_cmphex(qtest_readl(q, BASE + 0x234), ==, BIT(0));
+    qtest_writel(q, BASE + 0xc84, 0x00000003);
+    qtest_writel(q, BASE + 0xc80, BIT(0) | BIT(16));
+    g_assert_cmphex(qtest_readl(q, BASE + 0xc84), ==, 3);
+    qtest_writel(q, BASE + 0xc50, BIT(0) | BIT(1));
+    g_assert_cmphex(qtest_readl(q, BASE + 0xc50), ==, BIT(0) | BIT(1));
+    qtest_writel(q, BASE + 0xd00, BIT(2) | (2 << 2));
+    qtest_writel(q, BASE + 0xd18, 0x1234);
+    g_assert_cmphex(qtest_readl(q, BASE + 0xd00), ==, BIT(2) | (2 << 2));
+    g_assert_cmphex(qtest_readl(q, BASE + 0xd18), ==, 0x1234);
+    qtest_quit(q);
+}
+
 {
     for (unsigned mode = 0; mode < 2; mode++) {
         int peer; QTestState *q = start(opaque, &peer);
@@ -433,7 +449,8 @@ int main(int argc, char **argv)
     qtest_add_data_func("s32k389/gmac-datapath/vlan-rx", "s32k389", test_vlan_real);
     qtest_add_data_func("s32k388/gmac-datapath/vlan-tx", "s32k388", test_vlan_tx_real);
     qtest_add_data_func("s32k389/gmac-datapath/vlan-tx", "s32k389", test_vlan_tx_real);
-    qtest_add_data_func("s32k388/gmac-datapath/ptp", "s32k388", test_ptp_real);
+    qtest_add_data_func("s32k388/gmac-datapath/tsn-registers", "s32k388", test_tsn_registers_real);
+    qtest_add_data_func("s32k389/gmac-datapath/tsn-registers", "s32k389", test_tsn_registers_real);
     qtest_add_data_func("s32k389/gmac-datapath/ptp", "s32k389", test_ptp_real);
     qtest_add_data_func("s32k389/gmac-datapath/queue-selection", "s32k389", test_queue_selection_real);
     qtest_add_data_func("s32k388/gmac-datapath/checksum-rx", "s32k388", test_checksum_rx_real);
