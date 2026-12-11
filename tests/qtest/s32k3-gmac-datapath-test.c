@@ -220,8 +220,8 @@ static uint32_t vlan_hash(const uint8_t *p)
 }
 
 static void test_vlan_real(const void *opaque)
-static void test_checksum_tx_real(const void *opaque)
 {
+    uint8_t f[60], out[64];
     vlan_frame(f, 0x8100, 100);
     for (int mode = 0; mode < 4; mode++) {
         int peer; QTestState *q = start(opaque, &peer);
@@ -359,7 +359,8 @@ static void test_queue_selection_real(const void *opaque)
 
 static void test_tsn_registers_real(const void *opaque)
 {
-    QTestState *q = start(opaque);
+    int peer;
+    QTestState *q = start(opaque, &peer);
     qtest_writel(q, BASE + 0x234, BIT(0));
     g_assert_cmphex(qtest_readl(q, BASE + 0x234), ==, BIT(0));
     qtest_writel(q, BASE + 0xc84, 0x00000003);
@@ -372,8 +373,10 @@ static void test_tsn_registers_real(const void *opaque)
     g_assert_cmphex(qtest_readl(q, BASE + 0xd00), ==, BIT(2) | (2 << 2));
     g_assert_cmphex(qtest_readl(q, BASE + 0xd18), ==, 0x1234);
     qtest_quit(q);
+    close(peer);
 }
 
+static void test_ptp_real(const void *opaque)
 {
     for (unsigned mode = 0; mode < 2; mode++) {
         int peer; QTestState *q = start(opaque, &peer);
@@ -394,6 +397,7 @@ static void test_tsn_registers_real(const void *opaque)
     }
 }
 
+static void test_checksum_tx_real(const void *opaque)
 {
     uint8_t f[60], out[64];
     for (int proto = 6; proto <= 17; proto += 11) {
@@ -451,7 +455,9 @@ int main(int argc, char **argv)
     qtest_add_data_func("s32k389/gmac-datapath/vlan-tx", "s32k389", test_vlan_tx_real);
     qtest_add_data_func("s32k388/gmac-datapath/tsn-registers", "s32k388", test_tsn_registers_real);
     qtest_add_data_func("s32k389/gmac-datapath/tsn-registers", "s32k389", test_tsn_registers_real);
+    qtest_add_data_func("s32k388/gmac-datapath/ptp", "s32k388", test_ptp_real);
     qtest_add_data_func("s32k389/gmac-datapath/ptp", "s32k389", test_ptp_real);
+    qtest_add_data_func("s32k388/gmac-datapath/queue-selection", "s32k388", test_queue_selection_real);
     qtest_add_data_func("s32k389/gmac-datapath/queue-selection", "s32k389", test_queue_selection_real);
     qtest_add_data_func("s32k388/gmac-datapath/checksum-rx", "s32k388", test_checksum_rx_real);
     qtest_add_data_func("s32k389/gmac-datapath/checksum-rx", "s32k389", test_checksum_rx_real);
