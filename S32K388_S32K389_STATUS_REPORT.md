@@ -35,7 +35,8 @@
 ## Deliberate deviations and assumptions
 
 1. **IRSPRC reset on S32K389 is `0x1` (core 0 only), not the RM's `0xF`.** QEMU starts all four cores on one image; with `0xF` every ISR would run on every core. `-machine s32k389,irq-all-cores=on` restores the RM value. Firmware can re-route per IRQ.
-2. **Layout:** the four cores are independent; MSCM CPxCFG2 reports the non-lockstep TCM sizes. Lockstep/split-lock is not modelled.
+2. **Layout:** both boards are four-core machines built by one shared cluster (`hw/arm/s32k3_cluster.c`). Default is decoupled (32 KB ITCM / 64 KB DTCM per core). `lockstep=on` makes CM7_1 the checker of CM7_0 (CM7_0 TCM doubled; DCMROF19[29], CPxCFG2, DCMROD3 report it). Only the *status* is modelled — no comparator, no FCCU reaction.
+2a. **Core release:** CM7_1..3 are held in reset and started by the IVT boot-config word, MC_ME `PRTN0_COREn_PCONF[CCE]` (+`ADDR`) or released from DCM `CPUWAIT`. The permanent CM7_2 checker pair is not a second CPU. Results are RM-checked, no silicon comparison.
 3. **MC_ME `PRTN0_CORE2_STAT` bit 31 (WFI) reads 1 on S32K388**: the HSE core is assumed booted and idle (`app.referenceApp` polls it).
 4. **STCU2** completes a started run immediately with PASS and does not perform the functional reset the RM describes; the BIST engines are not emulated.
 5. **Flash ECC** is a QEMU-only event injection into ERM, not codeword-level.
@@ -66,7 +67,7 @@
 
 | # | Item | Status | Remaining work |
 |---|---|---|---|
-| 1 | IRQ routing to cores 1–3; lockstep vs independent | **Routing done and tested; layout decided** (independent) | Guest code running on cores 1–3 with routed ISRs; lockstep checker mode; core boot/release controls (MC_ME core enable) |
+| 1 | IRQ routing to cores 1–3; lockstep vs independent | **Done on both boards and tested** (`s32k3-cluster-test`): routing, core release (IVT/MC_ME/CPUWAIT), lockstep status mode | Lockstep comparator/FCCU reaction; permanent CM7_2 checker pair; Standby wake of cores |
 | 2 | Flash program/erase, ECC codewords, read faults | **Not done** | Writable flash regions, PFC command sequence, ECC storage, bus error on uncorrectable read |
 | 3 | FlexCAN CAN FD, bus-off, error counters, IRQ lines, data-path tests | **Not done** | Model work plus qtests; only ELF-smoke evidence today |
 | 4 | Peripheral routing through SIUL2 pin mux | **Not done** | Only GPIO/EIRQ are routed |
