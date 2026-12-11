@@ -170,6 +170,12 @@ typedef struct NPCMGMACState {
 
     uint32_t regs[NPCM_GMAC_NR_REGS];
     uint16_t phy_regs[NPCM_GMAC_MAX_PHYS][NPCM_GMAC_MAX_PHY_REGS];
+    /* Clause 45 model: PA selects a PHY, RDA selects the standard device
+     * (1 PMA/PMD, 3 PCS, 7 AN, 30/31 vendor), RA selects its register.
+     * Only the IEEE standard common registers are modeled; vendor spaces are
+     * ordinary storage and intentionally have no invented device map. */
+    uint16_t phy_c45[NPCM_GMAC_MAX_PHYS][32][32];
+    uint16_t c45_address[NPCM_GMAC_MAX_PHYS][32];
     int64_t ptp_time_offset_ns;
 } NPCMGMACState;
 
