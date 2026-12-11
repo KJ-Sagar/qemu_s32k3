@@ -29,7 +29,7 @@
 - qtests (`QTEST_QEMU_BINARY=build/qemu-system-arm`), **56 cases, 0 failures**: `s32k388-board` 2, `s32k388-boot-header` 4, `s32k388-io` 4, `s32k388-validation` 4, `s32k388-gmac` 8, `s32k3-sysregs` 11 (covers both boards), `s32k389-boot-header` 4, `s32k389-io` 5, `s32k389-validation` 6, `s32k389-gmac` 8.
 - `scripts/validate_s32k388_spec.py` and `scripts/validate_s32k389_spec.py` — pass.
 - `scripts/s32k389-watchdog-test.sh reset` and `pause` — pass.
-- `scripts/s32k3-elf-smoke.py`: all six S32K388 ELFs pass their expected results (`Uart_Example` prints `Hello, This message is sent via Uart!`; `LpuartFlexio`, `Eth_InternalLoopback`, both FlexCAN examples reach `_end_of_eunit_test` with `main` returning 0, FlexCAN `u8TxConfirmCnt == 10`; `app.referenceApp` tick hook runs). S32K389: FlexCAN and `Gmac_Ip_InternalLoopback` pass; `Eth_InternalLoopback_S32K389` is a **KNOWN-GAP**.
+- `scripts/s32k3-elf-smoke.py`: all six S32K388 ELFs pass their expected results (`Uart_Example` prints `Hello, This message is sent via Uart!`; `LpuartFlexio`, `Eth_InternalLoopback`, both FlexCAN examples reach `_end_of_eunit_test` with `main` returning 0, FlexCAN `u8TxConfirmCnt == 10`; `app.referenceApp` tick hook runs). S32K389: FlexCAN, `Gmac_Ip_InternalLoopback` and `Eth_InternalLoopback_S32K389` all pass (the latter after the EQOS loopback MMC counters were modelled).
 - All 12 ELFs run for 5 s without fatal errors or assertions.
 
 ## Deliberate deviations and assumptions
@@ -43,7 +43,6 @@
 
 ## Open issues (not fixed in this revision)
 
-- `Eth_InternalLoopback_S32K389.elf`: after TX the example polls the RX-broadcast-good counter, which the GMAC model never updates in internal loopback, so `main` never returns. The GMAC model was not changed this session and the gap was not compared against earlier builds.
 - S32K388 FlexCAN examples run to completion but `u8RxIndicationCnt` stays 0 (RX indication not asserted); cause not investigated.
 - S32K388 PLL (`0x402E0000`), PLL2 (`0x402E4000`), FMU (`0x402EC000`) are still unimplemented-device; FIRC/FXOSC/MC_CGM at `0x402D0000` is a storage stub; PRAM2 (`0x40468000`) unmodelled.
 - S32K389 MC_ME is still the board's older stand-in, not the RM-table model used on S32K388.
@@ -56,7 +55,7 @@
 | # | Item | Status |
 |---|---|---|
 | 1 | SIUL2 GPIO/EIRQ | **Done** (tested) |
-| 2 | Port S32K389 qtests | **Done** for UART, SPI, ADC, GMAC (8), memory boundaries, guest ISR. Not ported: user-I/O (S32K388 has no board buttons/LEDs defined), watchdog script |
+| 2 | Port S32K389 qtests | **Done** for UART, SPI, ADC, GMAC, memory boundaries, guest ISR, user I/O (buttons/LEDs now on both boards) | Watchdog script is S32K389-only |
 | 3 | PFC/ERM + validator | **Done** (injected-event level, as on S32K389) |
 | 4 | Real MSCM/MC_RGM/DCM/RTC/SXOSC, reset-accurate MC_ME | **Done** at register level (RM tables). No clock/POR behaviour behind them |
 | 5 | Expected output from sample ELFs | **Done** (`s32k3-elf-smoke.py`) |
@@ -72,7 +71,7 @@
 | 3 | FlexCAN CAN FD, bus-off, error counters, IRQ lines, data-path tests | **Not done** | Model work plus qtests; only ELF-smoke evidence today |
 | 4 | Peripheral routing through SIUL2 pin mux | **Not done** | Only GPIO/EIRQ are routed |
 | 5 | eDMA request lines, linking, scatter/gather | **Not done** | |
-| 6 | GMAC dynamic queues, VLAN/checksum offload, PTP/TSN, TJA1120 PHY | **Not done** | Also the `Eth_InternalLoopback_S32K389` RX-counter gap |
+| 6 | GMAC dynamic queues, VLAN/checksum offload, PTP/TSN, TJA1120 PHY | **Partly done** (`s32k3-gmac-datapath-test`, `s32k3-gmac-features-test`): VLAN RX/TX, RX+TX checksum offload, VLAN-PCP queue/channel mapping, Clause 45 MDIO, PHY auto-negotiation, RMII/RGMII status, loopback counters, live PTP time. `Eth_InternalLoopback_S32K389` now passes | PTP descriptor timestamps and PPS/target-time IRQ; EST gate scheduling, CBS shaping, FPE behaviour (register state only); TX SP/WRR/WFQ/DWRR; dynamic DA/L3-L4 queue selection; TJA1120 PHY |
 | 7 | LIN (TJA1124), CAN transceivers, FS26/FS27/PF5020 | **Not done** | Needs board schematic/part protocols |
 | 8 | Clock tree/reset, STCU2, verified IRQ maps/timer rates | **STCU2 done (register level, correct address); IRQ/base map verified by validator.** Clock tree, PLL, reset behaviour, timer rates **not done** | |
 | 9 | UART/SPI/ADC timing, QSPI AHB window | **Not done** | |

@@ -61,14 +61,8 @@ CHECKS: dict[str, dict[str, dict]] = {
             "end": END, "seconds": 10,
             "vars": {"u8TxConfirmCnt": ("==", 10, 1), "bTxFlag": ("==", 1, 1)},
         },
-        # KNOWN GAP (GMAC model untouched this session; not compared with older builds): after TX the example polls the
-        # RX-broadcast-good counter (Gmac_Ip_GetCounter 0x714+) and never sees
-        # the self-addressed frame, so main() does not finish.  S32K388's
-        # variant of the example does not wait on it.
-        "Eth_InternalLoopback_S32K389.elf": {
-            "end": END, "seconds": 10,
-            "known_gap": "GMAC internal loopback does not update RX counters",
-        },
+        # Passes since the EQOS loopback MMC counters (RX good/bad) were modelled.
+        "Eth_InternalLoopback_S32K389.elf": {"end": END, "seconds": 10},
         "Gmac_Ip_InternalLoopback_S32K389.elf": {"end": END, "seconds": 10},
     },
 }

@@ -1,5 +1,7 @@
 # S32K389 QEMU Ethernet Development Status
 
+> **Update (Dec 2026):** since this document was written the EQOS model gained VLAN (RX filter/strip, TX insert/replace/delete), RX/TX checksum offload (CIC 0–3), Clause 45 MDIO, PHY auto-negotiation with RMII/RGMII status, loopback MMC counters, live PTP time, and VLAN-PCP queue/channel mapping, all with qtests (`s32k3-gmac-features-test`, `s32k3-gmac-datapath-test`, run on S32K388 and S32K389). `Eth_InternalLoopback_S32K389` now passes. Still **not** modelled: PTP descriptor timestamps and PPS/target-time interrupt, EST/CBS/FPE behaviour (register state only), TX SP/WRR/WFQ/DWRR scheduling, dynamic DA/L3-L4 queue selection, a TJA1120 PHY model. Statements below that call these items missing remain accurate for those.
+
 **Status date:** 22 October 2026  
 **Scope:** GMAC0 and GMAC1 on the S32K389 QEMU machine
 
