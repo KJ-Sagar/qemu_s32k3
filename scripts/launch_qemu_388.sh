@@ -31,9 +31,8 @@ if command -v ip >/dev/null 2>&1 && ip link show vcan0 >/dev/null 2>&1; then
         -machine canbus0=canbus0
     )
 else
-    ip link add dev vcan0 type vcan
-    ip link set up vcan0
     echo "SocketCAN interface vcan0 not available; launching without CAN support"
+    echo "(to enable it: sudo ip link add dev vcan0 type vcan && sudo ip link set up vcan0)"
 fi
 
 NET_ARGS=()
