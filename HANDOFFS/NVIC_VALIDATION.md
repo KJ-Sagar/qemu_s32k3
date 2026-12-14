@@ -1,5 +1,7 @@
 # S32K389 NVIC Technical Report
 
+> **Status (14 Dec 2026):** working note. Written for the single-core S32K389 machine. The machine now has four cores and peripheral IRQs go through the MSCM router; see the architecture document, section 3. For the current board-wide picture see [`../S32K388_S32K389_STATUS_REPORT.md`](../S32K388_S32K389_STATUS_REPORT.md), [`../S32K3_DEVICE_EVIDENCE_MATRIX.md`](../S32K3_DEVICE_EVIDENCE_MATRIX.md) and [`../docs/s32k3/ARCHITECTURE.md`](../docs/s32k3/ARCHITECTURE.md).
+
 ## Result
 
 The S32K389 board uses QEMU's generic ARMv7-M NVIC correctly at the

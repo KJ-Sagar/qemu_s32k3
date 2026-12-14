@@ -1,5 +1,7 @@
 # S32K389 Ethernet Driver Audit
 
+> **Status (14 Dec 2026):** working note. A black-box trace of the Ethernet ELF taken early in the GMAC work; later GMAC features are in the Ethernet status note and the evidence matrix. For the current board-wide picture see [`../S32K388_S32K389_STATUS_REPORT.md`](../S32K388_S32K389_STATUS_REPORT.md), [`../S32K3_DEVICE_EVIDENCE_MATRIX.md`](../S32K3_DEVICE_EVIDENCE_MATRIX.md) and [`../docs/s32k3/ARCHITECTURE.md`](../docs/s32k3/ARCHITECTURE.md).
+
 ## Scope and method
 
 This audit uses the S32K389 Ethernet ELF as a black-box workload and traces

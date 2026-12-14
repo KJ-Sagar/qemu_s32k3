@@ -1,5 +1,7 @@
 # S32K389 QEMU Ethernet Development Status
 
+> **Status (14 Dec 2026):** working note. Dated 22 Oct 2026. Mentions of "uncommitted changes" refer to work that has since been committed. The shipped `Eth_InternalLoopback_S32K389.elf` is an internal-loopback build and sends no frame to the host; `Eth_InternalLoopback_S32K389/src/description.txt` describes a TAP transmit variant that is not the shipped binary. For the current board-wide picture see [`../S32K388_S32K389_STATUS_REPORT.md`](../S32K388_S32K389_STATUS_REPORT.md), [`../S32K3_DEVICE_EVIDENCE_MATRIX.md`](../S32K3_DEVICE_EVIDENCE_MATRIX.md) and [`../docs/s32k3/ARCHITECTURE.md`](../docs/s32k3/ARCHITECTURE.md).
+
 > **Update (Dec 2026):** since this document was written the EQOS model gained VLAN (RX filter/strip, TX insert/replace/delete), RX/TX checksum offload (CIC 0–3), Clause 45 MDIO, PHY auto-negotiation with RMII/RGMII status, loopback MMC counters, live PTP time, and VLAN-PCP queue/channel mapping, all with qtests (`s32k3-gmac-features-test`, `s32k3-gmac-datapath-test`, run on S32K388 and S32K389). `Eth_InternalLoopback_S32K389` now passes. Still **not** modelled: PTP descriptor timestamps and PPS/target-time interrupt, EST/CBS/FPE behaviour (register state only), TX SP/WRR/WFQ/DWRR scheduling, dynamic DA/L3-L4 queue selection, a TJA1120 PHY model. Statements below that call these items missing remain accurate for those.
 
 **Status date:** 22 October 2026  

@@ -1,5 +1,7 @@
 # S32K389 Watchdog Binary Test
 
+> **Status (14 Dec 2026):** working note. Still current for `scripts/s32k389-watchdog-test.sh`. Run it with `QEMU_BIN=<path to qemu-system-arm>` if the binary is not in `build/`. For the current board-wide picture see [`../S32K388_S32K389_STATUS_REPORT.md`](../S32K388_S32K389_STATUS_REPORT.md), [`../S32K3_DEVICE_EVIDENCE_MATRIX.md`](../S32K3_DEVICE_EVIDENCE_MATRIX.md) and [`../docs/s32k3/ARCHITECTURE.md`](../docs/s32k3/ARCHITECTURE.md).
+
 ## Purpose
 
 The test binary

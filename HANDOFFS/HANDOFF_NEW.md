@@ -1,5 +1,7 @@
 # S32K389 QEMU Board Handoff
 
+> **Status (14 Dec 2026):** working note. Written around S32K389; the shared peripherals also apply to S32K388. Where it differs from the status report, the status report wins. For the current board-wide picture see [`../S32K388_S32K389_STATUS_REPORT.md`](../S32K388_S32K389_STATUS_REPORT.md), [`../S32K3_DEVICE_EVIDENCE_MATRIX.md`](../S32K3_DEVICE_EVIDENCE_MATRIX.md) and [`../docs/s32k3/ARCHITECTURE.md`](../docs/s32k3/ARCHITECTURE.md).
+
 This document is the continuation point for work on the NXP S32K389 QEMU
 machine, with emphasis on the watchdog, Cortex-M NVIC, and Ethernet/GMAC
 implementations.
